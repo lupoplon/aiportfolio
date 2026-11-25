@@ -621,7 +621,8 @@ class Preparation:
                 else input_catalog
             )
             build_id = digest(
-                {"protocol": ASSEMBLY_VERSION, "sources": refs, "catalog": catalog.data}
+                {"protocol": ASSEMBLY_VERSION, "sources": refs, "catalog": catalog.data,
+                 "column_config_version": configured["version"]}
             )
             old = self.repo.db.execute(
                 "SELECT value FROM prep_builds WHERE id=?", (build_id,)

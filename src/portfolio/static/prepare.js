@@ -7,7 +7,18 @@ let columnDraft = [];
 let columnInitial = new Map();
 function el(tag, text) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text;return n;}
 async function api(url, options={}) {const r=await fetch(url,options);const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Проверьте параметры запроса');return data;}
-async function run(fn) {if(busy)return;busy=true;$('status').textContent='Выполняется…';document.querySelectorAll('button,input,select').forEach(n=>n.disabled=true);try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;await refresh().catch(e=>$('status').textContent=e.message);}}
+async function run(fn) {
+ if(busy)return;
+ const previous=[...document.querySelectorAll('button,input,select')].map(n=>[n,n.disabled]);
+ busy=true;document.querySelector('.prep-main').setAttribute('aria-busy','true');
+ $('status').textContent='Выполняется…';previous.forEach(([n])=>n.disabled=true);
+ try{await fn();}catch(e){$('status').textContent=e.message;}
+ finally{
+  busy=false;document.querySelector('.prep-main').setAttribute('aria-busy','false');
+  previous.forEach(([n,disabled])=>{if(n.isConnected)n.disabled=disabled;});
+  await refresh().catch(e=>$('status').textContent='Не удалось обновить страницу: '+e.message+'. Обновите страницу, чтобы проверить результат операции.');
+ }
+}
 async function refresh() {
  const data=await api('/api/preparation');
  if(!data.batches.some(b=>b.id===selected))selected=data.batches[0]?.id||null;
@@ -38,10 +49,13 @@ async function refresh() {
  $('builds').replaceChildren();
  for(const build of batch?.builds||[]){
   const n=el('div');n.className='prep-result';const report=build.report;
-  const current=Object.keys(batch.sources).length===Object.keys(build.sources).length&&Object.entries(build.sources).every(([k,v])=>batch.sources[k]?.id===v)&&(report.column_config_version??null)===(batch.column_version??null);
+  const sameSources=Object.keys(batch.sources).length===Object.keys(build.sources).length&&Object.entries(build.sources).every(([k,v])=>batch.sources[k]?.id===v);
+  const sameColumns=(report.column_config_version??null)===(batch.column_version??null);
+  const current=sameSources&&sameColumns;
+  const blockedReason=!sameSources?'Исходники изменены. Соберите витрину заново.':!sameColumns?'Настройки колонок изменены. Соберите витрину заново.':'';
   n.append(el('h3','Сборка на '+report.coverage),el('p',report.counts.loans+' кредитов · '+report.counts.applications+' анкет · '+report.counts.monthly+' наблюдений'));
   if(report.quality?.status==='PARTIAL')n.append(el('p','Часть основных данных исключена или неизвестна. Расчёт относится к очищенной базе; снижение показателя не считается восстановлением риска.'));
-  if(!current)n.append(el('p','Исходники изменены. Эта сборка сохранена; для новых данных соберите витрину заново.'));
+  if(!current)n.append(el('p',blockedReason));
   const info=el('ul');for(const [k,v] of Object.entries(report.duplicates))if(v)info.append(el('li',titles[k]+': повторов обработано '+v));
   for(const [k,v] of Object.entries(report.joins))if(report.sources[k])info.append(el('li',titles[k]+': без признаков '+v.unmatched_applications+' анкет'));
   if(report.overdue)info.append(el('li','Просрочки: '+report.overdue.episode_count+' периодов, '+report.overdue.open_episodes+' открытых. Начало и окончание включаются в расчёт.'));
@@ -54,7 +68,7 @@ async function refresh() {
    const labels={DUPLICATE_CONFLICT:'Конфликтующие дубли',DUPLICATE_IDENTICAL:'Одинаковые повторы',DUPLICATE_MAX_DPD:'Выбрана строка с максимальным DPD',TARGET_INVALID:'Некорректный таргет',TYPE_CONFLICT:'Некорректный тип',VALUE_INVALID:'Некорректное значение',JOIN_MISSING:'Нет связанного объекта',FUTURE_FEATURE:'Признак получен после заявки',UNKNOWN_OVERDUE:'Неизвестен таргет из журнала',OVERLAPPING_INTERVALS:'Пересекающиеся периоды',MISSING_OBSERVATION:'Отсутствует ожидаемый срез'};
    for(const item of report.issues||[]){const action={NULL:'заменено пропуском',EXCLUDE:'исключено',COLLAPSE:'повтор обработан',UNKNOWN:'таргет неизвестен'}[item.action]||item.action;details.append(el('p',(titles[item.source]||item.source)+' · строка '+(item.row??'не передана')+' · '+(item.field||'ключ')+': '+(labels[item.reason]||item.reason)+' — '+action));}if(report.issue_count>(report.issues||[]).length)details.append(el('p','Показаны первые '+report.issues.length+' записей. Уточните настройки колонок и пересоберите данные при необходимости.'));n.append(details);
   }
-  const publish=el('button','Передать в анализ и обновить мониторинги');publish.disabled=busy||!current;publish.onclick=()=>run(async()=>{$('status').textContent='Публикуем данные: проверяем историю, сохраняем снимок и пересчитываем мониторинги. Можно дождаться завершения без повторного нажатия.';const result=await api('/api/preparation/builds/'+build.id+'/publish',{method:'POST'});$('status').textContent='Данные переданы в анализ. Покрытие: '+result.coverage+'.';});n.append(publish);$('builds').append(n);
+  const publish=el('button','Передать в анализ и обновить мониторинги');publish.disabled=busy||!current;publish.title=busy?'Выполняется операция':blockedReason;publish.onclick=()=>run(async()=>{$('status').textContent='Публикуем данные: проверяем историю, сохраняем снимок и пересчитываем мониторинги. Можно дождаться завершения без повторного нажатия.';const result=await api('/api/preparation/builds/'+build.id+'/publish',{method:'POST'});$('status').textContent='Данные переданы в анализ. Покрытие: '+result.coverage+'.';});n.append(publish);$('builds').append(n);
  }
  await renderColumns(batch);
 }

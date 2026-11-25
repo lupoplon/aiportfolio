@@ -43,6 +43,9 @@ button:hover {
 }
 button:disabled {
   opacity: 0.5;
+  cursor: not-allowed;
+}
+.prep-main[aria-busy="true"] button:disabled {
   cursor: wait;
 }
 .primary,
