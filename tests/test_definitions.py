@@ -228,3 +228,13 @@ def test_analytic_apply_rejects_stale_revision_and_never_changes_accepted_plan(a
     with pytest.raises(ValueError, match="уже изменился"):
         app.definitions.apply(version["id"], {"session_id": sid, "revision": 0, "plan": before["plan"]})
     assert app.session(sid) == before
+
+
+def test_mixed_interval_boundary_types_return_validation_error(app):
+    with TestClient(create_app(app)) as client:
+        response = client.post("/api/definitions/drafts", json={
+            "kind": "partition", "name": "bad_bands", "title": "Bad bands",
+            "group": {"field": "score", "kind": "bands", "bands": [
+                {"label": "Bad", "lower": 0, "upper": "2026-01-01"}]},
+        })
+        assert response.status_code == 422

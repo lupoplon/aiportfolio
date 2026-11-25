@@ -51,7 +51,13 @@ class Group(Strict):
             raise ValueError("Нужны границы групп")
         if len({b.label for b in self.bands}) != len(self.bands):
             raise ValueError("Имена групп повторяются")
-        ordered = sorted(self.bands, key=lambda b: (b.lower is not None, b.lower or 0))
+        boundary_types = {
+            "text" if isinstance(value, str) else "number"
+            for band in self.bands for value in (band.lower, band.upper) if value is not None
+        }
+        if len(boundary_types) > 1:
+            raise ValueError("Границы одного разбиения должны иметь совместимые типы")
+        ordered = sorted(self.bands, key=lambda b: (b.lower is not None, b.lower if b.lower is not None else 0))
         for i, band in enumerate(ordered):
             if band.lower is not None and band.upper is not None and band.lower >= band.upper:
                 raise ValueError("Пустой или обратный интервал")
