@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Портфель · Анализ риска</title>
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"
+        ><span class="brandmark">П</span>Портфель<span class="subtitle"
+          >Анализ риска</span
+        ></a
+      >
+      <div class="header-tools">
+        <a href="/prepare">Подготовка данных</a>
+        <span id="dataStatus" class="badge">Нет данных</span
+        ><a href="/help/upload" target="_blank" rel="noopener">Формат загрузки и примеры</a><button id="inspectorButton" class="quiet">Память и выполнение</button>
+      </div>
+    </header>
+    <div id="notification" role="status" hidden></div>
+    <div class="workspace">
+      <aside class="conversation">
+        <div class="section-head">
+          <h2>Рабочий диалог</h2>
+          <button id="newSession" title="Новый диалог">＋</button>
+        </div>
+        <div class="session-tools">
+          <select id="sessions" aria-label="Выбрать диалог"></select
+          ><button id="clearSession" title="Очистить текущий диалог">
+            Очистить
+          </button>
+        </div>
+        <div id="modelStatus" class="model-status"></div>
+        <div id="messages" aria-live="polite"></div>
+        <form id="chatForm">
+          <label for="message" class="sr-only">Запрос к аналитику</label
+          ><textarea
+            id="message"
+            rows="3"
+            placeholder="Покажи проблемные сегменты…"
+          ></textarea>
+          <div class="composer-bottom">
+            <small>Уточняйте текущий анализ</small
+            ><button id="send" type="submit" class="primary">
+              Отправить ↗
+            </button>
+          </div>
+        </form>
+      </aside>
+      <main>
+        <div class="page-title">
+          <div>
+            <div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+            <h1>Исследование портфеля</h1>
+            <p>От общей динамики — к проблемному сегменту.</p>
+          </div>
+          <span id="resultMeta" class="muted"></span>
+        </div>
+        <section class="panel controls">
+          <div class="toolbar">
+            <div class="view-tabs">
+              <button id="vintageButton" data-view="vintage">Винтажи</button
+              ><button id="calendarButton" data-view="calendar">
+                Динамика портфеля
+              </button>
+              <button data-view="segments">Сегменты</button>
+            </div>
+            <details id="metricMenu">
+              <summary>Метрики <span id="metricCount"></span></summary>
+              <div class="metric-popover">
+                <div class="metric-popover-head">
+                  <div>
+                    <strong>Метрики</strong
+                    ><small>Изменения применяются автоматически</small>
+                  </div>
+                  <button id="closeMetrics" type="button">Готово</button>
+                </div>
+                <div id="metrics" class="metric-grid"></div>
+              </div>
+            </details>
+            <button id="calculate" class="primary">Рассчитать</button>
+          </div>
+          <div class="control-row">
+            <strong id="displayPeriodLabel">Отобразить винтажи</strong>
+            <label
+              >С месяца<select
+                id="periodFrom"
+                aria-label="Начальный месяц"
+              ></select></label
+            ><label
+              >По месяц<select
+                id="periodTo"
+                aria-label="Конечный месяц"
+              ></select></label
+            ><label
+              >Показать Top N<input
+                id="topN"
+                type="number"
+                min="1"
+                max="100"
+                placeholder="Все" /></label
+            ><label class="check"
+              ><input id="contribution" type="checkbox" /> Вклад
+              сегментов</label
+            ><label class="check"
+              ><input id="matureOnly" type="checkbox" /> Только вызревшие</label
+            >
+          </div>
+          <div class="breakdown">
+            <div class="breakdown-title">
+              <span class="label">Разрезы</span
+              ><button id="addGroup">Свои группы…</button>
+            </div>
+            <div id="groupChoices" class="group-choices"></div>
+            <details id="moreGroups" hidden>
+              <summary id="moreGroupsLabel">Ещё разрезы</summary>
+              <div id="extraGroupChoices" class="group-choices"></div>
+            </details>
+          </div>
+          <section class="filters" aria-labelledby="filtersTitle">
+            <h3 id="filtersTitle">Фильтры <span id="filterCount"></span></h3>
+            <div class="origination-filter">
+              <strong>Дата выдачи</strong>
+              <label
+                >С даты<input
+                  id="originFrom"
+                  type="date"
+                  aria-label="Дата выдачи с"
+              /></label>
+              <label
+                >Или с месяца<select
+                  id="originFromMonth"
+                  aria-label="Месяц выдачи с"
+                ></select
+              ></label>
+              <label
+                >По дату включительно<input
+                  id="originTo"
+                  type="date"
+                  aria-label="Дата выдачи по"
+              /></label>
+              <label
+                >Или по месяц<select
+                  id="originToMonth"
+                  aria-label="Месяц выдачи по"
+                ></select
+              ></label>
+            </div>
+            <form id="filterForm">
+              <label
+                >Поле<select id="filterField" aria-label="Поле фильтра"></select
+              ></label>
+              <label id="filterCategoryLabel"
+                >Значение<select
+                  id="filterCategory"
+                  aria-label="Категориальное значение"
+                ></select
+              ></label>
+              <label id="filterModeLabel" hidden
+                >Условие<select id="filterMode">
+                  <option value="range">Диапазон</option>
+                  <option value="is_null">Не заполнено</option>
+                  <option value="not_null">Заполнено</option>
+                </select></label
+              >
+              <div id="filterRange" class="filter-range" hidden>
+                <label id="filterMinLabel"
+                  >Минимум<input
+                    id="filterMin"
+                    type="number"
+                    step="any"
+                    placeholder="Без ограничения"
+                /></label>
+                <label id="filterMaxLabel"
+                  >Максимум<input
+                    id="filterMax"
+                    type="number"
+                    step="any"
+                    placeholder="Без ограничения"
+                /></label>
+              </div>
+              <div id="filterChips" aria-label="Применённые фильтры"></div>
+            </form>
+          </section>
+        </section>
+        <div id="emptyState" class="panel empty">
+          <div class="empty-mark">↗</div>
+          <h2>Загрузите кредитный портфель</h2>
+          <p><a href="/prepare">Подготовка данных</a>: отдельные файлы анкет, выдач, срезов, просрочек, признаков и БКИ.</p>
+          <p>
+            Для знакомства создайте пример командой <code>make data</code
+            ><br />и загрузите шесть CSV из <code>data/local/snapshots/2026-06-30</code> через «Подготовку данных».
+            Затем повторите для июля, августа и сентября.
+            <a href="/help/upload" target="_blank" rel="noopener">Формат CSV и скачать примеры</a>.
+          </p>
+        </div>
+        <section id="analysisPanel" class="panel" hidden>
+          <div class="section-head">
+            <div>
+              <h2>Динамика и сегменты</h2>
+              <span id="scope" class="muted"></span>
+            </div>
+          </div>
+          <div id="chartControls" aria-label="Метрики на графике"></div>
+          <div id="chart"></div>
+          <div id="legend"></div>
+          <div id="warnings"></div>
+          <div class="table-bar">
+            <h3>Результаты расчёта</h3>
+            <span id="rowCount" class="muted"></span
+            ><button id="exportCsv">Скачать CSV</button>
+          </div>
+          <div id="table" class="table-scroll"></div>
+          <div class="pagination">
+            <button id="prevPage">←</button><span id="pageLabel"></span
+            ><button id="nextPage">→</button>
+          </div>
+        </section>
+        <section class="panel" id="mvpOperations">
+          <div class="section-head"><h2>Исследование портфеля</h2></div>
+          <div class="mvp-toolbar">
+            <button id="refreshSnapshot">Обновить анализ</button>
+            <button data-operation="sample" disabled>Выборка кредитов</button>
+            <button data-operation="discover_segments" disabled>Плохие сочетания</button>
+            <button data-operation="consecutive_deterioration" disabled>Три ухудшения</button>
+            <button data-operation="early_warning" disabled>Ранние сигналы</button>
+            <button data-operation="partner_diagnostics" disabled>Партнёры</button>
+            <button id="showSavedSegments">Сохранённые сегменты</button>
+            <button id="showPinnedMonitors">Правила и алерты</button>
+          </div>
+          <p class="muted">Текущие фильтры и период сохраняются. Ранние сигналы — наблюдаемые показатели; прогноз MOB4 требует валидированной модели.</p>
+        </section>
+        <section id="alertPanel" class="panel" hidden><h2>Сигналы мониторинга</h2><div id="alertCards"></div></section>
+        <section id="extraPanel" class="panel" hidden>
+          <div class="section-head">
+            <h2 id="extraTitle"></h2>
+            <button id="closeExtra">Скрыть</button>
+          </div>
+          <div id="extraContent"></div>
+        </section>
+        <section class="panel">
+          <div class="section-head">
+            <div>
+              <h2>Мониторинги</h2>
+              <p class="muted">
+                Сегменты пересчитываются после публикации новых данных. До новых данных сравнение не показывается.
+              </p>
+            </div>
+            <form id="monitorForm" class="monitor-create">
+              <label for="monitorName">Название мониторинга</label>
+              <div class="monitor-create-controls">
+                <input
+                  id="monitorName"
+                  type="text"
+                  maxlength="100"
+                  required
+                  autocomplete="off"
+                  aria-label="Название мониторинга"
+                />
+                <input
+                  id="monitorComment"
+                  type="text"
+                  maxlength="2000"
+                  placeholder="Почему ставим на мониторинг"
+                  aria-label="Причина постановки на мониторинг"
+                />
+                <button id="saveMonitor" type="submit">
+                  ＋ Текущий сегмент
+                </button>
+                <button id="recalculate" type="button">Пересчитать</button>
+              </div>
+            </form>
+          </div>
+          <div id="monitors"></div>
+        </section>
+      </main>
+    </div>
+    <dialog id="groupDialog">
+      <form id="groupForm">
+        <h2>Разрез портфеля</h2>
+        <label>Поле<select id="groupField"></select></label
+        ><label
+          >Группировка<select id="groupKind">
+            <option value="category">По значениям</option>
+            <option value="bucket">Интервалы равной ширины</option>
+            <option value="bands">Свои непересекающиеся группы</option>
+          </select></label
+        >
+        <div id="bucketInputs" hidden>
+          <label
+            >Ширина<input
+              id="bucketWidth"
+              type="number"
+              min="0.01"
+              step="any"
+              value="100" /></label
+          ><label
+            >Начало отсчёта<input
+              id="bucketOrigin"
+              type="number"
+              step="any"
+              value="0"
+          /></label>
+        </div>
+        <div id="bandInputs" hidden>
+          <p class="muted">
+            Нижняя граница включается, верхняя — нет. Пустая граница означает
+            отсутствие ограничения.
+          </p>
+          <div id="bandRows"></div>
+          <button id="addBand" type="button">＋ Группа</button>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="cancelGroup">Отмена</button
+          ><button class="primary" type="submit">Добавить разрез</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="inspector">
+      <div class="section-head">
+        <h2>Память и выполнение</h2>
+        <button id="closeInspector">Закрыть</button>
+      </div>
+      <p class="muted">
+        Рабочий контекст и журналы вызовов. Хранение диалога и диагностики —
+        <span id="inspectorRetention">150</span> дней.
+      </p>
+      <div
+        id="inspectorTabs"
+        class="inspector-tabs"
+        role="tablist"
+        aria-label="Память и выполнение"
+      >
+        <button
+          id="inspectorTab-memory"
+          role="tab"
+          aria-selected="true"
+          aria-controls="inspectionMemory"
+        >
+          Память
+        </button>
+        <button
+          id="inspectorTab-llm"
+          role="tab"
+          aria-selected="false"
+          aria-controls="inspectionLLM"
+          tabindex="-1"
+        >
+          Вызовы LLM
+        </button>
+        <button
+          id="inspectorTab-tools"
+          role="tab"
+          aria-selected="false"
+          aria-controls="inspectionTools"
+          tabindex="-1"
+        >
+          Вызовы инструментов
+        </button>
+      </div>
+      <div id="inspection">
+        <section
+          id="inspectionMemory"
+          role="tabpanel"
+          aria-labelledby="inspectorTab-memory"
+        ></section>
+        <section
+          id="inspectionLLM"
+          role="tabpanel"
+          aria-labelledby="inspectorTab-llm"
+          hidden
+        ></section>
+        <section
+          id="inspectionTools"
+          role="tabpanel"
+          aria-labelledby="inspectorTab-tools"
+          hidden
+        ></section>
+      </div>
+    </dialog>
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

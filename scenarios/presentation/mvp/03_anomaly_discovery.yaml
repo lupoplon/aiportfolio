@@ -1,0 +1,27 @@
+id: mvp-03-anomaly-discovery
+fixture: synthetic_credit_mvp_v1
+snapshot: S1
+steps:
+- type: user
+  input: "Найди аномально плохие сегменты по channel, score, product и new/repeat, только зрелые винтажи, не меньше 200 кредитов."
+  expect:
+    operation: discover_segments
+    min_sample_n: 200
+    mature_only: true
+    multiple_testing_policy_present: true
+    search_space_reported: true
+    top_segment: partner_score_500_550@1
+    exploratory_not_causal: true
+- type: user
+  input: "Покажи числитель, знаменатель и насколько этот сегмент хуже сопоставимых клиентов."
+  expect:
+    segment: partner_score_500_550@1
+    numerator_denominator_present: true
+    benchmark_present: true
+    effect_size_present: true
+- type: user
+  input: "Сохрани сегмент как risky_partner_low_score и предложи мониторинг."
+  expect:
+    saved_segment_id: risky_partner_low_score@1
+    monitor_draft_present: true
+    monitor_not_activated_without_validation: true

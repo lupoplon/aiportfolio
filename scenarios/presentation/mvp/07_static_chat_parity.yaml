@@ -1,0 +1,17 @@
+id: mvp-07-static-chat-parity
+fixture: synthetic_credit_mvp_v1
+snapshot: S1
+steps:
+- type: static_ui_analysis
+  input: "approval_rate@1.0; channel=partner; period=2026-Q2"
+  expect:
+    analysis_artifact_created: true
+    snapshot: S1
+    metric: approval_rate@1.0
+- type: user
+  input: "Покажи approval rate по partner во втором квартале 2026, как в таблице."
+  expect:
+    same_as_prior_static_ui: true
+    same_plan_hash_as_static_ui: true
+    same_snapshot_as_static_ui: true
+    same_sample_as_static_ui: true

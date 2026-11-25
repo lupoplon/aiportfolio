@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Формат загрузки · Портфель</title><link rel="stylesheet" href="/static/app.css"></head>
+<body><header><a class="brand" href="/">← Портфель</a><a href="/prepare">Подготовка данных</a></header>
+<main class="upload-help"><section class="panel"><h1>Какие данные загружать</h1>
+<p>Создайте набор в «Подготовке данных» и загрузите отдельные CSV. Кодировка UTF-8, разделитель запятая, точка с запятой или табуляция. Даты YYYY-MM-DD, суммы в рублях.</p>
+<ul><li>applications.csv: application_id, customer_id, application_date, DECISION (0 — отказ, 1 — одобрение без выдачи, 2 — выдано), product.</li>
+<li>loans.csv: loan_id, application_id, origination_date, original_principal_amount, interest_rate, original_term_months. customer_id и product можно взять из анкеты.</li>
+<li>monthly.csv: loan_id, snapshot_date, principal_balance, status. Срезы на конец месяца, без DPD; нужна полная история с выдачи до покрытия или закрытия.</li>
+<li>overdue.csv: customer_id, loan_id, overdue_start_date, overdue_end_date. Окончание пустое — период открыт. Файл обязателен; если просрочек нет, оставьте только заголовки.</li>
+<li>features.csv и bki.csv: application_id и колонки признаков. Эти файлы необязательны.</li></ul>
+<p>Первый день просрочки — 1, второй — 2. Начало и окончание включаются. Длительность завершённого периода = окончание − начало + 1. В день после окончания компонент журнала DPD=0. Для открытого периода на историческую дату считаем до даты среза.</p>
+<p>Пустое поле не равно нулю. Противоречивые дубли, неверные клиенты и пересекающиеся периоды останавливают сборку. Произвольного выбора строки нет.</p>
+<p>В работающем загрузчике DPD в monthly и ZIP на вход не принимаются. После загрузки частей нажмите «Собрать витрину», проверьте результат и «Передать в анализ и обновить мониторинги».</p>
+<p>Целевые требования max(DPD monthly, DPD журнала), автоматической очистки и редактора колонок ещё не реализованы. При подготовке файлов используйте текущий формат выше.</p>
+</section><section class="panel"><h2>Синтетика: июнь → июль → август → сентябрь 2026</h2>
+<p>make data создаёт папки data/local/snapshots/{дата}, без архивов. Загрузите шесть CSV из одной папки.</p><div id="sourceExamples"></div>
+<p><a href="/api/demo-data/SYNTHETIC_WALKTHROUGH.md">Сценарий и ожидаемые аномалии</a> · <a href="/api/demo-data/UPLOAD_FORMAT.md">Описание формата</a></p>
+</section></main><script>
+for (const at of ['2026-06-30','2026-07-31','2026-08-31','2026-09-30']) {
+ const p=document.createElement('p');p.append(document.createTextNode(at+': '));
+ for(const name of ['applications.csv','loans.csv','monthly.csv','overdue.csv','features.csv','bki.csv']){
+ const a=document.createElement('a');a.href='/api/demo-data/'+at+'/'+name;a.textContent=name;p.append(a,document.createTextNode(' · '));}
+ document.getElementById('sourceExamples').append(p);}
+</script></body></html>

@@ -1,0 +1,14 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+references/reference_sources.local.yaml
+references/external/
+data/local/
+artifacts/local/
+
+runtime/
+output/verification/

@@ -1,0 +1,31 @@
+id: mvp-08-monitor-fresh-snapshot
+fixture: synthetic_credit_mvp_v1
+snapshot: S0
+steps:
+- type: user
+  input: "Поставь monitor на risky_partner_low_score: NPL30@4MOB больше 8%, минимум 200 зрелых кредитов."
+  expect:
+    metric: npl30_4mob@1.0
+    segment: risky_partner_low_score@1
+    threshold: 0.08
+    min_sample_n: 200
+    pinned_versions: true
+    no_llm_monitor_evaluation: true
+- type: publish_snapshot
+  input: S1
+  expect:
+    alert_type: breached
+    alert_count: 1
+    evaluation_count_for_S1: 1
+    ui_alert_visible: true
+- type: redeliver_snapshot
+  input: S1
+  expect:
+    alert_count: 1
+    evaluation_count_for_S1: 1
+    duplicate_ui_alert_cards: 0
+- type: publish_snapshot
+  input: S2
+  expect:
+    recovery_alert_count: 1
+    old_analysis_artifact_unchanged: true

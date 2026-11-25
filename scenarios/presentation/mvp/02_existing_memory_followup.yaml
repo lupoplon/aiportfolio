@@ -1,0 +1,23 @@
+id: mvp-02-existing-memory-followup
+fixture: synthetic_credit_mvp_v1
+snapshot: S1
+steps:
+- type: user
+  input: "Покажи NPL30@4MOB по зрелым винтажам 2026 года."
+  expect:
+    metric: npl30_4mob@1.0
+    maturity_enforced: true
+    snapshot: S1
+- type: user
+  input: "Оставь только партнёрский канал, ничего остального не меняй."
+  expect:
+    metric: npl30_4mob@1.0
+    prior_period_preserved: true
+    filter_added: channel=partner
+- type: user
+  input: "А теперь score от 500 до 550."
+  expect:
+    filter_preserved: channel=partner
+    filter_added: score=[500,550)
+    previous_metric_preserved: true
+    semantic_memory_write_calls: 0

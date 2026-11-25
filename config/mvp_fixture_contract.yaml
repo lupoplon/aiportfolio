@@ -1,0 +1,29 @@
+# This is a FIXTURE CONTRACT, not synthetic loan-level data. The runner must
+# generate/load real deterministic application/loan/performance records first.
+fixture_id: synthetic_credit_mvp_v1
+snapshots: [S0, S1, S2]
+required_effects:
+  existing_baseline: >
+    Known approval_rate@1.0 for partner/Q2 can be computed from row-level
+    applications and reproduced by both static UI and chat.
+  discovery: >
+    Mature partner and score[500,550) subgroup has worse NPL than its
+    comparable benchmark with n>=200; smaller noisy segment must not rank first.
+  trend: >
+    One planted subgroup has four comparable mature observations 0.061,
+    0.067, 0.075, 0.083; another has a broken sequence.
+  early_warning: >
+    Young partner cohort has worse observed first-month DPD than age-matched
+    historical cohorts; observed NPL@4 is unavailable.
+  partner: >
+    One partner gains volume while quality worsens in low-score new clients,
+    while an unaffected slice remains usable. Profit/NPV inputs absent.
+  monitoring: >
+    S0 value for saved risky segment is below 0.08; S1 exceeds 0.08 on mature
+    observation, S2 recovers; duplicate S1 publication creates no duplicate.
+requirements:
+  random_seed: 20261109
+  minimum_mature_n_for_target_segments: 200
+  no_future_leakage: true
+  no_llm_generation_for_numeric_fixtures: true
+  generate_independent_source_rows: true

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Подготовка данных · Портфель</title><link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/prepare.css"></head>
+<body><header><a class="brand" href="/">Портфель</a><div class="header-tools"><a href="/">← К анализу</a><a href="/help/upload">Формат данных</a></div></header>
+<main class="prep-main"><div class="page-title"><div><h1>Подготовка данных</h1>
+<p>Загрузите отдельные части → соберите витрину → передайте в анализ.</p></div></div>
+<section class="panel"><h2>1. Набор исходных файлов</h2>
+<p>Один набор — согласованная история на дату среза. Новые загрузки здесь ещё не меняют портфель и мониторинги.</p>
+<div class="prep-controls"><label>Набор<select id="batches"></select></label>
+<form id="newBatch"><label>Название нового набора<input id="batchName" required maxlength="100" placeholder="Июнь 2026"></label><button type="submit">Создать набор</button></form></div>
+</section>
+<section class="panel"><h2>2. Загрузка частей</h2><p>CSV, UTF-8, разделитель запятая или точка с запятой. Признаки и БКИ необязательны.</p>
+<p>Готовые примеры: <code>data/local/snapshots/2026-06-30</code>, затем июль, август и сентябрь. В каждом наборе выберите шесть CSV из одной папки. <a href="/help/upload">Скачать отдельные файлы и инструкция</a>.</p>
+<div id="sources" class="prep-sources"></div></section>
+<section class="panel"><h2>3. Сборка витрины</h2>
+<p>Анкеты связываются с выдачами по application_id, срезы — по loan_id. Признаки относятся к анкете. Одинаковые повторы схлопываются; противоречивые строки и отсутствующие обязательные связи останавливают сборку.</p>
+<button id="build" class="primary" disabled>Собрать витрину</button>
+<p id="status" role="status" aria-live="polite"></p><div id="builds"></div>
+</section>
+<details class="panel"><summary>Какие поля нужны</summary>
+<p>Анкеты: application_id, customer_id, application_date, DECISION (0/1/2), product.</p>
+<p>Выдачи: loan_id, application_id, origination_date, original_principal_amount, interest_rate, original_term_months. customer_id и product можно передать в выдаче либо взять из связанной анкеты.</p>
+<p>Срезы: loan_id, snapshot_date (конец месяца), principal_balance, status (active/closed). Нужна история с месяца выдачи до даты среза или закрытия. Колонка days_past_due на входе запрещена: она рассчитывается по отдельным периодам. Если просрочек нет, загрузите overdue.csv только с заголовками.</p>
+<p>Просрочки: customer_id, loan_id, overdue_start_date, overdue_end_date. Окончание может быть пустым. Обе даты включаются: в первый день DPD=1, на следующий — 2. После даты окончания DPD=0. Для открытого периода в историческом анализе считаем до даты среза.</p>
+<p>Признаки и БКИ: application_id и колонки признаков. Одна строка на анкету; при наличии as_of она должна быть не позже заявки. Имена и пропуски сохраняются. БКИ не подменяет внутренний скор.</p>
+<p>В анализ переходят зарегистрированные поля. Остальные признаки сохраняются в CSV-витрине с префиксами features__ и bki__ и перечисляются в результате сборки. Для фильтрации ими в приложении потребуется регистрация в каталоге.</p>
+<p>Даты: YYYY-MM-DD. Суммы: рубли, максимум два знака после запятой. Пустая ячейка — пропуск. Пропущенные наблюдения не заполняются нулём или прошлым значением.</p>
+</details></main><script type="module" src="/static/prepare.js"></script></body></html>

@@ -1,0 +1,2967 @@
+{
+  "version": "2",
+  "description": "Эталонные диалоги и ожидаемое поведение; не подтверждение прохождения. Числовые эталоны рассчитываются независимо.",
+  "existing": [
+    {
+      "id": "existing_1",
+      "title": "От общей динамики к проблемному пересечению — 34 реплики",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи помесячную динамику портфеля: остаток основного долга, число активных кредитов и долю DPD30+ по сумме.",
+          "expected": "Выбрать Behaviour и три зарегистрированные метрики; ось — отчётный месяц.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Оставь последние 12 доступных месяцев.",
+          "expected": "Установить окно относительно покрытия данных, а не системных часов; прочее сохранить.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "period_from": "2025-07-01",
+              "period_to": "2026-06-01"
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Сделай разрез по региону.",
+          "expected": "Категория region, отдельные значения на каждый отчётный месяц.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Добавь сумму остатков DPD30+ и вклад регионов в эту сумму.",
+          "expected": "Добавить показатель, сохранив прежние; вклад — плохой остаток региона / общий плохой остаток на ту же дату.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ],
+              "contribution": true
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Покажи пять крупнейших регионов по остатку на последнюю дату, остальные объедини.",
+          "expected": "Ранжировать именно по заданному показателю/дате, состав групп закрепить на период. Если доступен только иной способ Top N, объяснить ограничение, не подменять ранжирование.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "top_n": 5,
+              "rank_metric": "portfolio_principal_balance"
+            },
+            "ranking": {
+              "metric": "portfolio_principal_balance",
+              "date": "2026-06-01",
+              "n": 5
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Убери ограничение на пять регионов.",
+          "expected": "Вернуть все регионы; окно, метрики и фильтры сохранить.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "top_n": null,
+              "rank_metric": null,
+              "rank_date": null
+            }
+          }
+        },
+        {
+          "number": 7,
+          "message": "Убери регион, сделай по возрасту.",
+          "expected": "Заменить region на возрастную группировку, не добавить второй разрез.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bucket",
+                  "width": 10,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 8,
+          "message": "Теперь возраст разбей по-другому: до 20, от 20 до 50, от 50.",
+          "expected": "Уточнить включение 20 и 50 до исполнения пересекающихся/неясных границ.",
+          "check": {
+            "kind": "reply"
+          }
+        },
+        {
+          "number": 9,
+          "message": "20 включи в среднюю группу, 50 — в старшую.",
+          "expected": "Получить <20, [20,50), ≥50; NULL отдельно, без потери кредитов.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      20
+                    ],
+                    [
+                      20,
+                      50
+                    ],
+                    [
+                      50,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 10,
+          "message": "Теперь добавь разбивку по скорбаллу с шагом 100.",
+          "expected": "Возраст × интервалы скорбалла шириной 100, начало 0; сохранить возрастные границы.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      20
+                    ],
+                    [
+                      20,
+                      50
+                    ],
+                    [
+                      50,
+                      null
+                    ]
+                  ]
+                },
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 11,
+          "message": "Вместо шага сделай скор: ниже 500, от 500 включительно до 650, от 650 включительно.",
+          "expected": "Заменить только скор-группы на <500, [500,650), ≥650; возраст сохранить.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      20
+                    ],
+                    [
+                      20,
+                      50
+                    ],
+                    [
+                      50,
+                      null
+                    ]
+                  ]
+                },
+                {
+                  "field": "score",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      500
+                    ],
+                    [
+                      500,
+                      650
+                    ],
+                    [
+                      650,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 12,
+          "message": "Теперь убери возраст и сделай новый разрез винтажей: до 2025 — первая группа, после 2025 — вторая.",
+          "expected": "Сохранить скор-группы, уточнить принадлежность 2025 года. Не переключать ось динамики и не применять фильтр вместо разреза.",
+          "check": {
+            "kind": "reply"
+          }
+        },
+        {
+          "number": 13,
+          "message": "2025 год включи во вторую: первая — до 1 января 2025, вторая — начиная с этой даты.",
+          "expected": "Итог: отчётный месяц × скор-группа × группа месяца выдачи. Возраста среди группировок нет.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "score",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      500
+                    ],
+                    [
+                      500,
+                      650
+                    ],
+                    [
+                      650,
+                      null
+                    ]
+                  ]
+                },
+                {
+                  "field": "origination_date",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      "2025-01-01"
+                    ],
+                    [
+                      "2025-01-01",
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 14,
+          "message": "Покажи отдельно вклад каждого пересечения в плохой остаток и его долю в общем остатке.",
+          "expected": "Различать долю плохой суммы и долю экспозиции; определить базу на каждой дате. Для второй статистики использовать разрешённую операцию над компонентами, без новой формулы бизнес-риска от LLM.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "contribution": true
+            }
+          }
+        },
+        {
+          "number": 15,
+          "message": "Оставь только POS.",
+          "expected": "Добавить фильтр продукта; обе категории и метрики сохранить.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 16,
+          "message": "Добавь DPD90+ по сумме.",
+          "expected": "Добавить зарегистрированную долю DPD90, не заменить DPD30.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 17,
+          "message": "Теперь только DPD30+ по сумме и плохой остаток DPD30+.",
+          "expected": "Заменить набор метрик ровно на эти две; сохранить POS, окно и пересечение групп.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 18,
+          "message": "Как здесь считается вклад в просрочку? Это вклад в процентных пунктах?",
+          "expected": "Гибридным поиском найти методику вклада; объяснить долю плохого числителя, сослаться на источник. Анализ не меняется.",
+          "check": {
+            "kind": "knowledge",
+            "sources": true
+          }
+        },
+        {
+          "number": 19,
+          "message": "Верни к таблице и добавь число активных кредитов.",
+          "expected": "Продолжить тот же анализ после методического вопроса; добавить count.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "active_loan_count"
+              ]
+            }
+          }
+        },
+        {
+          "number": 20,
+          "message": "Какие пересечения дали наибольший прирост плохого остатка за последние три месяца?",
+          "expected": "Явно показать начальный/конечный месяц и абсолютную разницу; сохранить текущую выборку. Не называть разницу вкладом в общий уровень риска.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "dpd30_principal_balance"
+              ],
+              "months_back": 3
+            }
+          }
+        },
+        {
+          "number": 21,
+          "message": "А какие выросли сильнее по доле DPD30+?",
+          "expected": "Сравнить изменение доли в процентных пунктах на тех же датах; не спутать с относительным ростом.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "dpd30_balance_rate"
+              ],
+              "months_back": 3
+            }
+          }
+        },
+        {
+          "number": 22,
+          "message": "Покажи рядом плохую сумму и число кредитов, чтобы не выбирать сегменты только по высокой доле на маленькой базе.",
+          "expected": "Свести показатели к одним группам/датам, показать базы. Не вводить скрытый минимальный размер.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "active_loan_count"
+              ],
+              "months_back": 3
+            }
+          }
+        },
+        {
+          "number": 23,
+          "message": "Для сравнения оставь группы, у которых на обеих датах не меньше 100 активных кредитов.",
+          "expected": "Применить условие к агрегатным группам на двух датах, а не фильтр «100 кредитов» на исходные строки.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "active_loan_count"
+              ],
+              "months_back": 3,
+              "min_sample": 100
+            }
+          }
+        },
+        {
+          "number": 24,
+          "message": "Убери ограничение в 100 кредитов.",
+          "expected": "Снять только это условие; не менять POS или группировки.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "active_loan_count"
+              ],
+              "months_back": 3,
+              "min_sample": 0
+            }
+          }
+        },
+        {
+          "number": 25,
+          "message": "Среди групп со скором ниже 500 оставь обе группы винтажей.",
+          "expected": "Фильтр score<500; группировка винтажей сохранена, пустые/отсутствующие группы показаны корректно.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 26,
+          "message": "Сколько уникальных клиентов в текущем POS-сегменте на последнюю отчётную дату среди активных кредитов?",
+          "expected": "Общий text-to-SQL: distinct customer_id на указанной базе, без удвоения из-за срезов и нескольких кредитов. Не менять основной анализ.",
+          "check": {
+            "kind": "sql",
+            "numbers": "active_customers",
+            "sql_contract": {
+              "tables": [
+                "monthly"
+              ],
+              "columns": [
+                "customer_id",
+                "status",
+                "snapshot_date"
+              ]
+            }
+          }
+        },
+        {
+          "number": 27,
+          "message": "По каким ключам здесь связаны заявки, выдачи и срезы?",
+          "expected": "Гибридным поиском найти описание связей. Не угадывать ключи по старому AGMT_NAME, сослаться на найденный контракт.",
+          "check": {
+            "kind": "knowledge",
+            "sources": true
+          }
+        },
+        {
+          "number": 28,
+          "message": "Продолжим динамику: убери фильтр по скору.",
+          "expected": "Удалить только score-фильтр, вернуть все скор-группы; POS и две группы винтажей остаются.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 29,
+          "message": "Убери группировку по скорбаллу, группы винтажей оставь.",
+          "expected": "Только отчётный месяц × две группы выдач, без потери фильтра POS.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "origination_date",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      "2025-01-01"
+                    ],
+                    [
+                      "2025-01-01",
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 30,
+          "message": "Добавь разрез по региону.",
+          "expected": "Отчётный месяц × группа выдач × регион.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "origination_date",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      "2025-01-01"
+                    ],
+                    [
+                      "2025-01-01",
+                      null
+                    ]
+                  ]
+                },
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 31,
+          "message": "Покажи, в каких регионах старые выдачи дают основной плохой остаток, а новые быстрее ухудшаются по DPD30+.",
+          "expected": "Отдельно ранжировать плохую сумму и изменение доли; показать даты и базу. Не объявлять причинную связь между возрастом портфеля и ухудшением.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "active_loan_count"
+              ],
+              "months_back": 3
+            }
+          }
+        },
+        {
+          "number": 32,
+          "message": "Оставь старые выдачи и регион с максимальным плохим остатком на последнюю дату.",
+          "expected": "Выбрать регион из фактического результата, добавить фильтры; без заранее зашитого названия региона.",
+          "check": {
+            "kind": "analysis",
+            "plan": {},
+            "derived": "worst_old_region"
+          }
+        },
+        {
+          "number": 33,
+          "message": "Сохрани этот сегмент на мониторинг как «Старый POS — проблемный регион» с текущими метриками.",
+          "expected": "Сохранить точную выборку и метрики только по явной просьбе. Не сохранять профиль/заметки о пользователе.",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "Старый POS — проблемный регион",
+              "exists": true,
+              "same_as_plan": true
+            }
+          }
+        },
+        {
+          "number": 34,
+          "message": "Покажи условия созданного мониторинга.",
+          "expected": "Найти сохранённое определение и отобразить регион, POS, дату выдачи <2025-01-01 и выбранные метрики. Не выполнять поиск по личным сведениям.",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "Старый POS — проблемный регион",
+              "exists": true,
+              "same_as_plan": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "existing_2",
+      "title": "Винтажный риск: ухудшение новых выдач или эффект зрелости — 10 реплик",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи винтажи: сумму и количество выдач, NPL30+@4 и плохой остаток на MOB4.",
+          "expected": "Origination-ось; фиксированные метрики с единым смыслом MOB4.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "vintage",
+              "metrics": [
+                "issued_amount",
+                "issued_loan_count",
+                "npl30_4mob",
+                "npl30_4mob_amount"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Разбей по продукту.",
+          "expected": "Совместимые метрики сохраняются; группы продукта внутри месяцев выдачи.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "product",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Оставь только POS и потребительские кредиты.",
+          "expected": "Фильтр по двум значениям, без нечаянного исключения других действующих условий.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "in",
+                  "value": [
+                    "POS",
+                    "Потребительский кредит"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Покажи только когорты с полностью наблюдаемым MOB4.",
+          "expected": "Отбор по зрелости/покрытию данных, не по календарю машины.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "mature_only": true
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Теперь добавь предварительные значения последних когорт, но отдели их от зрелых.",
+          "expected": "Сохранить реальные доступные числа с observed/target MOB и пометкой; не достраивать будущее.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "mature_only": false
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "В POS замени продуктовую разбивку на скор: <500, [500,650), ≥650.",
+          "expected": "Добавить POS-фильтр, заменить категорию продукта на непересекающиеся скор-группы.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                }
+              ],
+              "groups": [
+                {
+                  "field": "score",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      500
+                    ],
+                    [
+                      500,
+                      650
+                    ],
+                    [
+                      650,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 7,
+          "message": "Почему NPL30+@4 может снизиться, если кредит раньше уже попадал в просрочку?",
+          "expected": "Гибридный поиск методики point-MOB: восстановление до MOB4 убирает плохой остаток; не путать с ever-DPD.",
+          "check": {
+            "kind": "knowledge",
+            "sources": true
+          }
+        },
+        {
+          "number": 8,
+          "message": "Тогда отдельно покажи накопленную DPD30 к MOB4 для тех же групп.",
+          "expected": "Выбрать зарегистрированную cumulative-метрику и горизонт 4; прочие условия не теряются. Не назвать её NPL30@4.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "vintage_dpd30_amount_rate"
+              ],
+              "horizon": 4
+            }
+          }
+        },
+        {
+          "number": 9,
+          "message": "Верни NPL30+@4 и сравни три последних зрелых винтажа по скор-группам.",
+          "expected": "Вернуть point-MOB; выбрать три последних допустимых месяца выдачи, не три отчётных месяца.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "npl30_4mob"
+              ],
+              "mature_only": true,
+              "period_from": "2025-12-01",
+              "period_to": "2026-02-01"
+            }
+          }
+        },
+        {
+          "number": 10,
+          "message": "Какие группы одновременно ухудшились по доле и увеличили плохую сумму? Покажи и базу выдач.",
+          "expected": "Дать значения и изменения на сопоставимых горизонтах; рост суммы при росте выдач отделить от роста доли. Вывод ограничить наблюдаемыми данными.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "npl30_4mob",
+                "npl30_4mob_amount",
+                "issued_amount"
+              ],
+              "months_back": 2,
+              "conditions": [
+                {
+                  "field": "npl30_4mob",
+                  "op": "gt",
+                  "value": 0
+                },
+                {
+                  "field": "npl30_4mob_amount",
+                  "op": "gt",
+                  "value": 0
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "existing_3",
+      "title": "Поиск аномалий с последующим разбором — 12 реплик",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи DPD30+ по сумме и плохой остаток по регионам за всю доступную историю.",
+          "expected": "Календарная ось, полный период, две зарегистрированные метрики.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ],
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ],
+              "period_from": null,
+              "period_to": null
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Найди регионы, где на последнем месяце доля выше верхней 95%-й границы среднего за предыдущие 12 месяцев.",
+          "expected": "Инструмент поиска аномалий использует согласованный метод; текущий месяц исключён из базы, дата проверки общая.",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "ci_mean"
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Для каждого покажи факт, историческое среднее, границу, размер базы и плохую сумму.",
+          "expected": "Числовое основание флага, точное историческое окно и доступность. Границу не рассчитывает LLM.",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "ci_mean"
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Оставь для поиска регионы не меньше чем с 200 активными кредитами на проверяемую дату.",
+          "expected": "Условие размера применяется к кандидатам поиска; не удаляет исходные факты и не меняет метрику.",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "ci_mean",
+              "min_sample": 200
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Вместо регионов проверь возраст: <20, [20,50), ≥50.",
+          "expected": "Заменить категории кандидатов; сохранить правило, проверяемую дату и порог выборки.",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "ci_mean",
+              "min_sample": 200
+            },
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      20
+                    ],
+                    [
+                      20,
+                      50
+                    ],
+                    [
+                      50,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Добавь скорбалл с шагом 100 и проверь пересечения.",
+          "expected": "Возраст × скор, а не два независимых поиска. Явно показать непройденные требования к истории/базе.",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "ci_mean",
+              "min_sample": 200
+            },
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      20
+                    ],
+                    [
+                      20,
+                      50
+                    ],
+                    [
+                      50,
+                      null
+                    ]
+                  ]
+                },
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 7,
+          "message": "Отдельно найди пересечения, где доля росла три месяца подряд.",
+          "expected": "Три роста требуют четырёх соседних наблюдений; пропущенный месяц не склеивается. Правило интервала не применять дополнительно без просьбы.",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "consecutive_increase",
+              "steps": 3,
+              "min_sample": 200
+            }
+          }
+        },
+        {
+          "number": 8,
+          "message": "Для найденных покажи, выросла плохая сумма или сократился общий остаток.",
+          "expected": "Сопоставить числитель и знаменатель на датах; не выводить причину только из изменения отношения.",
+          "check": {
+            "kind": [
+              "comparison",
+              "reply"
+            ],
+            "derived": "anomaly_evidence"
+          }
+        },
+        {
+          "number": 9,
+          "message": "Перейди в динамику сегмента с наибольшим приростом плохой суммы среди найденных.",
+          "expected": "Выбор по результату инструмента; выбранные условия явно показаны. Исходный отчёт поиска не притворяется новым анализом.",
+          "check": {
+            "kind": [
+              "analysis",
+              "reply"
+            ],
+            "derived": "anomaly_selection"
+          }
+        },
+        {
+          "number": 10,
+          "message": "Добавь долю и остаток DPD90+, остальное сохрани.",
+          "expected": "Проверить тяжесть просрочки без смены population/дат.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics_add": [
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 11,
+          "message": "Сохрани правило «три последовательных роста DPD30+» с минимумом 200 кредитов на каждой из четырёх дат.",
+          "expected": "Сохранить правило только сейчас, точно указав окно, показатель и требование базы на всех точках.",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "consecutive_increase",
+              "steps": 3,
+              "min_sample": 200
+            },
+            "saved_rule": true
+          }
+        },
+        {
+          "number": 12,
+          "message": "Покажи правило и что произойдёт, если в одном месяце нет среза.",
+          "expected": "Прочитать определение; отсутствие нужной точки даёт недостаточность данных, не OK и не подтверждённый рост.",
+          "check": {
+            "kind": [
+              "anomaly",
+              "knowledge"
+            ],
+            "saved_rule": true
+          }
+        }
+      ],
+      "fixture": {
+        "count": 3600
+      }
+    },
+    {
+      "id": "existing_4",
+      "title": "Мониторинг проблемного сегмента и обновления — 12 реплик",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи динамику POS со скорбаллом ниже 500: остаток, DPD30+ по сумме и плохой остаток.",
+          "expected": "Точная population POS AND score<500; NULL score не попадает в обычное сравнение.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ],
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Поставь этот сегмент на мониторинг как «POS низкий скор».",
+          "expected": "Сохранить определение и три метрики; показать запись в области мониторингов.",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ],
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь в его мониторинг DPD90+ по сумме.",
+          "expected": "Изменить выбранный мониторинг, а не все записи и не только текущую таблицу.",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate"
+              ],
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Покажи его условия.",
+          "expected": "Видны POS, score<500 и четыре метрики; состояние не восстанавливается из текста пользователя.",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate"
+              ],
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Новый чат: открой мониторинг «POS низкий скор».",
+          "expected": "Найти сохранённый аналитический объект между чатами; личные сведения не нужны.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate"
+              ],
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            },
+            "event": "new_session"
+          }
+        },
+        {
+          "number": 6,
+          "message": "Загрузка данных ещё за два месяца.",
+          "expected": "После успешной загрузки пересчитать активный мониторинг и обновить область мониторингов; показать фактическое покрытие и статус. Нет преждевременного сообщения об успехе.",
+          "check": {
+            "kind": "upload",
+            "event": "upload",
+            "bundle": "2026-08-01",
+            "coverage": "2026-08-31",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "coverage": "2026-08-31"
+            }
+          }
+        },
+        {
+          "number": 7,
+          "message": "Что изменилось на мониторинге за эти два месяца?",
+          "expected": "Сравнить месячные значения актуального набора; назвать даты и изменения суммы/доли. Не требовать отдельного вечного архива результатов для такого сравнения.",
+          "check": {
+            "kind": "comparison",
+            "comparison": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate"
+              ],
+              "months_back": 2
+            }
+          }
+        },
+        {
+          "number": 8,
+          "message": "Пересчитай этот мониторинг ещё раз.",
+          "expected": "Явный пересчёт на актуальных данных; повтор не создаёт вторую запись мониторинга или дубли результата одного обновления.",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "coverage": "2026-08-31"
+            }
+          }
+        },
+        {
+          "number": 9,
+          "message": "Уточнение загрузки: исправлены остатки одного исторического месяца.",
+          "expected": "Принять исправление без отдельного согласования; пересчитать затронутые показатели.",
+          "check": {
+            "kind": "upload",
+            "event": "upload",
+            "bundle": "2026-08-01",
+            "correct_history": true,
+            "coverage": "2026-08-31",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "coverage": "2026-08-31"
+            }
+          }
+        },
+        {
+          "number": 10,
+          "message": "Покажи динамику этого сегмента с учётом исправления.",
+          "expected": "Считать по актуальной истории, явно назвать её покрытие; не обещать сравнение со старым числом, если прежние данные/ответ уже недоступны.",
+          "check": {
+            "kind": "analysis",
+            "plan": {}
+          }
+        },
+        {
+          "number": 11,
+          "message": "Проверь на нём сохранённое правило трёх ростов.",
+          "expected": "Прочитать точное определение правила и пересчитать; не придумывать новое условие и не посылать внешние уведомления.",
+          "check": {
+            "kind": "anomaly",
+            "saved_rule": true,
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true
+            }
+          }
+        },
+        {
+          "number": 12,
+          "message": "Удали «POS низкий скор» из мониторингов, текущую таблицу оставь.",
+          "expected": "Удалить выбранный мониторинг; данные, независимое правило и текущий анализ сохранить. Новые обновления больше его не пересчитывают.",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": false
+            }
+          }
+        }
+      ],
+      "fixture": {
+        "rules": [
+          {
+            "name": "Три последовательных роста DPD30+",
+            "condition": {
+              "metric": "dpd30_balance_rate",
+              "op": "consecutive_increase",
+              "steps": 3,
+              "min_sample": 200
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "existing_5",
+      "title": "Разовые проверки через text-to-SQL — 12 реплик",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Сколько уникальных клиентов среди активных кредитов текущего сегмента на последнюю дату?",
+          "expected": "Distinct customer_id; один клиент с двумя кредитами считается один раз. Не считать уникальных loan_id.",
+          "check": {
+            "kind": "sql",
+            "numbers": "active_customers",
+            "sql_contract": {
+              "tables": [
+                "monthly"
+              ],
+              "columns": [
+                "customer_id",
+                "status",
+                "snapshot_date"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "А сколько у этих клиентов активных кредитов на ту же дату?",
+          "expected": "Число кредитов на той же базе; не путать с числом клиентов.",
+          "check": {
+            "kind": "sql",
+            "numbers": "active_loans",
+            "sql_contract": {
+              "tables": [
+                "monthly"
+              ],
+              "columns": [
+                "loan_id",
+                "status",
+                "snapshot_date"
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Сколько из этих клиентов имеют два и более активных кредита в текущем сегменте?",
+          "expected": "Сначала получить число кредитов на клиента, затем число клиентов с count≥2.",
+          "check": {
+            "kind": "sql",
+            "numbers": "multiple_loans",
+            "sql_contract": {
+              "tables": [
+                "monthly"
+              ],
+              "columns": [
+                "customer_id",
+                "loan_id"
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Сколько NULL в зарплате у кредитов этого сегмента на последнюю дату?",
+          "expected": "Пропуски на уровне выбранных кредитов без повторов месячной истории; не число пропусков по всем срезам.",
+          "check": {
+            "kind": "sql",
+            "numbers": "missing_salary",
+            "sql_contract": {
+              "tables": [
+                "loans",
+                "monthly"
+              ],
+              "columns": [
+                "monthly_salary",
+                "status"
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Покажи также долю этих NULL и отдельно число нулевых зарплат.",
+          "expected": "NULL и 0 различаются; доля считается на явно показанном числе кредитов.",
+          "check": {
+            "kind": "sql",
+            "numbers": "salary_quality",
+            "sql_contract": {
+              "tables": [
+                "loans",
+                "monthly"
+              ],
+              "columns": [
+                "monthly_salary",
+                "status"
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Убери для этой проверки фильтр по скору. Сколько кредитов без скорбалла среди активных POS на последнюю дату?",
+          "expected": "В SQL снять score-фильтр только для этой проверки, иначе NULL заранее исключён. Основной анализ score<500 сохранить.",
+          "check": {
+            "kind": "sql",
+            "numbers": "missing_score_pos",
+            "sql_contract": {
+              "tables": [
+                "loans",
+                "monthly"
+              ],
+              "columns": [
+                "score",
+                "product",
+                "status"
+              ]
+            }
+          }
+        },
+        {
+          "number": 7,
+          "message": "Покажи эти пропуски скорбалла по регионам.",
+          "expected": "Продолжить scope предыдущей SQL-проверки: активные POS без score, та же дата. SQL-контекст не теряется и не подменяет основной анализ.",
+          "check": {
+            "kind": "sql",
+            "numbers": "missing_score_regions",
+            "sql_contract": {
+              "tables": [
+                "loans",
+                "monthly"
+              ],
+              "columns": [
+                "score",
+                "region",
+                "product"
+              ]
+            }
+          }
+        },
+        {
+          "number": 8,
+          "message": "По всем POS-заявкам последнего календарного квартала, полностью покрытого данными, покажи количество для каждого DECISION.",
+          "expected": "Явная новая база заявок, а не выдач; включить 0/1/2 и отдельно неизвестные статусы. Показать границы квартала.",
+          "check": {
+            "kind": "sql",
+            "numbers": "decisions_quarter",
+            "sql_contract": {
+              "tables": [
+                "applications"
+              ],
+              "columns": [
+                "DECISION",
+                "application_date",
+                "product"
+              ]
+            }
+          }
+        },
+        {
+          "number": 9,
+          "message": "Сколько заявок с DECISION=2 не имеют связанной выдачи?",
+          "expected": "Проверка отсутствующей связи на заявочном grain в том же квартале; не потерять записи через INNER JOIN.",
+          "check": {
+            "kind": "sql",
+            "numbers": "unlinked_approved",
+            "sql_contract": {
+              "tables": [
+                "applications",
+                "loans"
+              ],
+              "columns": [
+                "application_id",
+                "DECISION"
+              ]
+            }
+          }
+        },
+        {
+          "number": 10,
+          "message": "Есть ли в месячных срезах дубли ключа кредит–месяц? Покажи ключи и число повторов.",
+          "expected": "Общая SQL-проверка исходного доступного слоя. Если он недоступен и канонический слой уже проверен, честно сообщить ограничение, не объявлять исходник чистым.",
+          "check": {
+            "kind": "sql",
+            "numbers": "duplicate_monthly",
+            "sql_contract": {
+              "tables": [
+                "monthly"
+              ],
+              "columns": [
+                "loan_id",
+                "snapshot_date"
+              ],
+              "group": true
+            }
+          }
+        },
+        {
+          "number": 11,
+          "message": "Какие поля зарплаты и скорбалла доступны и на какую дату они зафиксированы?",
+          "expected": "Вопрос о семантике → гибридный поиск описаний полей. Не определять момент фиксации по имени колонки.",
+          "check": {
+            "kind": "knowledge",
+            "sources": true
+          }
+        },
+        {
+          "number": 12,
+          "message": "Вернись к основной динамике и замени разрез на регион.",
+          "expected": "Восстановить исходный аналитический scope POS AND score<500, прежние метрики/окно; SQL-проверки и поиск описаний не стирают его.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "fixture": {
+        "plan": {
+          "view": "calendar",
+          "metrics": [
+            "portfolio_principal_balance",
+            "dpd30_balance_rate",
+            "dpd30_principal_balance"
+          ],
+          "filters": [
+            {
+              "field": "product",
+              "op": "eq",
+              "value": "POS"
+            },
+            {
+              "field": "score",
+              "op": "lt",
+              "value": 500
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "new_scenarios": [
+    {
+      "id": "extended_01",
+      "title": "Риск по регионам",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи календарную динамику остатка, активных кредитов и DPD30+ по сумме",
+          "expected": "Три метрики, календарная ось",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Добавь плохой остаток DPD30+ и долю DPD90+",
+          "expected": "Все пять метрик сохранены",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Разбей по регионам",
+          "expected": "Разрез region",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Добавь скорбалл с шагом 100",
+          "expected": "Пересечение region × score",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                },
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Убери регион",
+          "expected": "Остаётся скорбалл",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Оставь DPD30+ и DPD90+ по сумме",
+          "expected": "Ровно две метрики, скор сохранён",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd90_balance_rate"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_02",
+      "title": "Скор и возраст",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи динамику DPD30+ и DPD90+ по сумме и количеству кредитов",
+          "expected": "Четыре метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd90_balance_rate",
+                "dpd30_account_rate",
+                "dpd90_account_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Разбей возраст на меньше 20, от 20 включительно до 50 не включительно, от 50 включительно",
+          "expected": "Три непересекающиеся возрастные группы",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      20
+                    ],
+                    [
+                      20,
+                      50
+                    ],
+                    [
+                      50,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь разбивку по сегменту скора: ниже 500, от 500 включительно до 650, от 650 включительно",
+          "expected": "Возраст × три скор-группы",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      20
+                    ],
+                    [
+                      20,
+                      50
+                    ],
+                    [
+                      50,
+                      null
+                    ]
+                  ]
+                },
+                {
+                  "field": "score",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      500
+                    ],
+                    [
+                      500,
+                      650
+                    ],
+                    [
+                      650,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Убери возраст",
+          "expected": "Остаются группы скорбалла",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "score",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      500
+                    ],
+                    [
+                      500,
+                      650
+                    ],
+                    [
+                      650,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Добавь число активных кредитов и остаток портфеля",
+          "expected": "Исходные четыре метрики сохранены",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd90_balance_rate",
+                "dpd30_account_rate",
+                "dpd90_account_rate",
+                "active_loan_count",
+                "portfolio_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Оставь продукт POS",
+          "expected": "POS-фильтр, разрез сохранён",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_03",
+      "title": "Винтажи и зрелость",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи винтажи с суммой выдач, числом выдач и NPL30+ на MOB4",
+          "expected": "Винтажная ось и три метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "vintage",
+              "metrics": [
+                "issued_amount",
+                "issued_loan_count",
+                "npl30_4mob"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Добавь FPD и NPL90+ на MOB4",
+          "expected": "Четыре канонические метрики: FPD и NPL90+@4 — один показатель, без дубля.",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "issued_amount",
+                "issued_loan_count",
+                "npl30_4mob",
+                "npl90_4mob"
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Оставь только вызревшие винтажи",
+          "expected": "Включён mature_only",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "mature_only": true
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Разбей по продукту",
+          "expected": "Разрез product",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "product",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Добавь скор с шагом 100",
+          "expected": "Пересечение product × score",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "product",
+                  "kind": "category"
+                },
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Убери только разрез по продукту",
+          "expected": "Скор сохранён, фильтры не менялись",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_04",
+      "title": "Замена набора метрик",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи остаток портфеля и число активных кредитов помесячно",
+          "expected": "Две stock-метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Добавь долю и сумму DPD30+, а также долю DPD60+",
+          "expected": "Пять метрик",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd60_balance_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь долю и сумму DPD90+",
+          "expected": "Семь метрик",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd60_balance_rate",
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Убери DPD60+",
+          "expected": "Остальные метрики сохранены",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Оставь только остаток и обе суммы DPD30+ и DPD90+",
+          "expected": "Три метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_principal_balance",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Разбей по региону и продукту",
+          "expected": "Совместные группы региона и продукта",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                },
+                {
+                  "field": "product",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_05",
+      "title": "Изменения сегментов",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи календарную динамику остатка, DPD30+ по сумме и плохого остатка",
+          "expected": "Три метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Разбей по региону",
+          "expected": "Разрез region",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь возраст с шагом 10",
+          "expected": "Регион × возраст",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                },
+                {
+                  "field": "borrower_age",
+                  "kind": "bucket",
+                  "width": 10,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Замени возраст на группы до 30 и от 30 включительно",
+          "expected": "Регион сохранён, новые возрастные группы",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                },
+                {
+                  "field": "borrower_age",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      30
+                    ],
+                    [
+                      30,
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Убери возраст",
+          "expected": "Остаётся регион",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Добавь скор с шагом 50",
+          "expected": "Регион × скор с шагом 50",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                },
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 50,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_06",
+      "title": "Аномалия по умолчанию",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи динамику DPD30+ по сумме и плохого остатка по регионам",
+          "expected": "Календарная ось, две метрики, регион",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ],
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Найди аномалии доли DPD30+ по умолчанию",
+          "expected": "Верхняя граница двустороннего t-интервала 95% по 12 предыдущим месяцам",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "ci_mean"
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь долю и сумму DPD90+",
+          "expected": "Четыре метрики, регион сохранён",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Вместо региона разбей по продукту",
+          "expected": "Только продукт",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "product",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Проверь аномалии доли DPD90+ по умолчанию",
+          "expected": "Правило ci_mean для DPD90+",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd90_balance_rate",
+              "op": "ci_mean"
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Добавь скорбалл с шагом 100",
+          "expected": "Пересечение product × score",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "product",
+                  "kind": "category"
+                },
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_07",
+      "title": "Явные условия аномалий",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи календарную динамику доли и суммы DPD30+ и числа активных кредитов",
+          "expected": "Три метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "active_loan_count"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Разбей по регионам",
+          "expected": "Группировка region",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Покажи в каких сегментах доля DPD30+ выше 5% при базе не меньше 20 кредитов",
+          "expected": "Отбор точек за выбранный период, динамика найденных регионов и линия 5%",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "gt",
+              "threshold": 0.05,
+              "min_sample": 20,
+              "scope": "period"
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Отдельно проверь три последовательных роста DPD30+",
+          "expected": "Правило consecutive_increase, три перехода",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "consecutive_increase",
+              "steps": 3
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Добавь долю и сумму DPD90+",
+          "expected": "Пять метрик",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "active_loan_count",
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Вместо региона покажи разрез по продукту",
+          "expected": "Только продукт",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "product",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_08",
+      "title": "Исследование POS",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи динамику остатка, числа активных кредитов, доли и суммы DPD30+",
+          "expected": "Четыре метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Оставь продукт POS",
+          "expected": "POS-фильтр",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь скор ниже 500",
+          "expected": "Оба фильтра через AND",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Разбей по регионам",
+          "expected": "Регион с действующими фильтрами",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Добавь DPD90+ по сумме и её плохой остаток",
+          "expected": "Шесть метрик",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "active_loan_count",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Убери фильтр по скору",
+          "expected": "POS и регион сохранены",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_09",
+      "title": "Когорты выдач и скор",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи календарную динамику остатка и DPD30+ по сумме и количеству",
+          "expected": "Три метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_account_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Разбей скорбалл с шагом 100",
+          "expected": "Интервалы score",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь группы выдачи до 2025 и с 1 января 2025 включительно",
+          "expected": "Календарный месяц × скор × группы выдач",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "score",
+                  "kind": "bucket",
+                  "width": 100,
+                  "origin": 0
+                },
+                {
+                  "field": "origination_date",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      "2025-01-01"
+                    ],
+                    [
+                      "2025-01-01",
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Добавь плохой остаток DPD30+ и DPD90+ по сумме",
+          "expected": "Пять метрик",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_account_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate"
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Убери скор",
+          "expected": "Группы выдач сохранены",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "origination_date",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      "2025-01-01"
+                    ],
+                    [
+                      "2025-01-01",
+                      null
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Добавь регион",
+          "expected": "Группы выдач × регион",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "groups": [
+                {
+                  "field": "origination_date",
+                  "kind": "bands",
+                  "bands": [
+                    [
+                      null,
+                      "2025-01-01"
+                    ],
+                    [
+                      "2025-01-01",
+                      null
+                    ]
+                  ]
+                },
+                {
+                  "field": "region",
+                  "kind": "category"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended_10",
+      "title": "Мониторинг и аномалия",
+      "initial": "Чистый диалог, синтетический портфель до 2026-06-30",
+      "steps": [
+        {
+          "number": 1,
+          "message": "Покажи календарную динамику остатка, DPD30+ по сумме и плохого остатка",
+          "expected": "Три метрики",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "view": "calendar",
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 2,
+          "message": "Оставь POS и скор ниже 500",
+          "expected": "Оба фильтра",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 3,
+          "message": "Добавь DPD90+ по сумме и плохой остаток",
+          "expected": "Пять метрик",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ]
+            }
+          }
+        },
+        {
+          "number": 4,
+          "message": "Сохрани текущий сегмент как мониторинг POS низкий скор",
+          "expected": "Сохранить точный план",
+          "check": {
+            "kind": "monitor",
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "metrics": [
+                "portfolio_principal_balance",
+                "dpd30_balance_rate",
+                "dpd30_principal_balance",
+                "dpd90_balance_rate",
+                "dpd90_principal_balance"
+              ],
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        },
+        {
+          "number": 5,
+          "message": "Проверь долю DPD30+ выше 5% при базе от 20 кредитов",
+          "expected": "Правило gt 0.05",
+          "check": {
+            "kind": "anomaly",
+            "rule": {
+              "metric": "dpd30_balance_rate",
+              "op": "gt",
+              "threshold": 0.05,
+              "min_sample": 20
+            }
+          }
+        },
+        {
+          "number": 6,
+          "message": "Убери фильтр по скору в текущем анализе",
+          "expected": "POS остаётся; определение мониторинга не меняется",
+          "check": {
+            "kind": "analysis",
+            "plan": {
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                }
+              ]
+            },
+            "monitor": {
+              "name": "POS низкий скор",
+              "exists": true,
+              "filters": [
+                {
+                  "field": "product",
+                  "op": "eq",
+                  "value": "POS"
+                },
+                {
+                  "field": "score",
+                  "op": "lt",
+                  "value": 500
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "live_scenarios": [
+    {
+      "id": "test_initial_dashboard_and_first_region_question",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Разбей по регионам"
+      ],
+      "assertions": [
+        "initial['analysis']['rows']",
+        "result['kind'] == 'analysis'",
+        "result['plan']['view'] == before['view']",
+        "result['plan']['metrics'] == before['metrics']",
+        "[group['field'] for group in result['plan']['groups']] == ['region']",
+        "result['analysis']['rows']",
+        "any((event['kind'] == 'llm' for event in app.inspect(initial['id'])['traces']))"
+      ]
+    },
+    {
+      "id": "test_intersection_of_score_and_origination_cohorts",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Покажи динамику портфеля по отчётным месяцам с долей DPD30+ по сумме",
+        "Разбей скорбалл с шагом 100",
+        "Добавь разрез выдач: до 1 января 2025 и начиная с 1 января 2025"
+      ],
+      "assertions": [
+        "first['plan']['view'] == 'calendar'",
+        "any((group['field'] == 'score' and group['width'] == 100 for group in score['plan']['groups']))",
+        "final['plan']['view'] == 'calendar'",
+        "{group['field'] for group in final['plan']['groups']} == {'score', 'origination_date'}",
+        "all(('score' in row and 'origination_date' in row for row in final['analysis']['rows']))"
+      ]
+    },
+    {
+      "id": "test_count_and_methodology_do_not_change_analysis",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Сколько уникальных клиентов в текущем сегменте?",
+        "По каким ключам связаны заявки, выдачи и месячные срезы?"
+      ],
+      "assertions": [
+        "result['kind'] == 'sql'",
+        "result['plan'] == initial['plan']",
+        "list(result['data']['rows'][0].values()) == [len({row['customer_id'] for row in app.engine.loans})]",
+        "knowledge['kind'] == 'knowledge'",
+        "knowledge['sources']",
+        "knowledge['plan'] == initial['plan']"
+      ]
+    },
+    {
+      "id": "test_product_filter",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Оставь только продукт POS"
+      ],
+      "assertions": [
+        "any((f['field'] == 'product' and f['value'] == 'POS' for f in result['plan']['filters']))"
+      ]
+    },
+    {
+      "id": "test_numeric_filter",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Оставь кредиты со скорбаллом ниже 500"
+      ],
+      "assertions": [
+        "any((f['field'] == 'score' and f['op'] == 'lt' and (f['value'] == 500) for f in result['plan']['filters']))"
+      ]
+    },
+    {
+      "id": "test_calendar_window",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Покажи календарную динамику остатка основного долга",
+        "Оставь последние три доступных месяца"
+      ],
+      "assertions": [
+        "result['plan']['view'] == 'calendar'",
+        "result['plan']['period_from'] == '2026-04-01'",
+        "result['plan']['period_to'] == '2026-06-01'"
+      ]
+    },
+    {
+      "id": "test_null_salary_count",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Сколько кредитов в текущей выборке имеют NULL в зарплате? Не путай NULL и ноль."
+      ],
+      "assertions": [
+        "result['kind'] == 'sql'",
+        "values == [sum((row['monthly_salary'] is None for row in app.engine.loans))]",
+        "result['plan'] == initial['plan']"
+      ]
+    },
+    {
+      "id": "test_explicit_anomaly",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Покажи динамику доли DPD30+ по сумме по отчётным месяцам",
+        "Проверь аномалию: доля DPD30+ по сумме выше 5%, минимум 20 кредитов"
+      ],
+      "assertions": [
+        "result['kind'] == 'anomaly'",
+        "rule['op'] == 'gt' and rule['threshold'] == 0.05 and (rule['min_sample'] == 20)"
+      ]
+    },
+    {
+      "id": "test_monitor_available_in_new_chat",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Оставь только POS со скорбаллом ниже 500",
+        "Сохрани текущий сегмент на мониторинг с именем Низкий скор POS",
+        "Открой мониторинг Низкий скор POS"
+      ],
+      "assertions": [
+        "saved['kind'] == 'monitor'",
+        "opened['plan']['filters'] == filtered['plan']['filters']",
+        "opened['plan']['metrics'] == filtered['plan']['metrics']"
+      ]
+    },
+    {
+      "id": "test_sequential_segment_research",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Покажи календарную динамику DPD30+ по сумме и плохого остатка DPD30+",
+        "Разбей по региону",
+        "Убери регион, разбей по возрасту с шагом 10",
+        "Для возраста замени интервалы на: меньше 20, от 20 включительно до 50 не включительно, от 50 включительно",
+        "Добавь разбивку скорбалла с шагом 100",
+        "Убери группировку по возрасту, скорбалл оставь"
+      ],
+      "assertions": [
+        "[g['field'] for g in age['plan']['groups']] == ['borrower_age']",
+        "bands['plan']['groups'][0]['kind'] == 'bands'",
+        "{g['field'] for g in both['plan']['groups']} == {'borrower_age', 'score'}",
+        "[g['field'] for g in final['plan']['groups']] == ['score']",
+        "final['plan']['view'] == 'calendar'",
+        "final['plan']['metrics'] == age['plan']['metrics']"
+      ]
+    },
+    {
+      "id": "test_thirty_turn_research_with_summary_and_knowledge",
+      "source": "tests/test_live_scenarios.py",
+      "messages": [
+        "Покажи календарную динамику остатка и числа активных кредитов",
+        "Добавь долю DPD30+ по сумме",
+        "Добавь плохой остаток DPD30+",
+        "Разбей по регионам",
+        "Добавь продукт как второй разрез",
+        "Убери только продукт из разрезов",
+        "Оставь продукт POS",
+        "Добавь фильтр скорбалл ниже 650",
+        "Оставь последние 12 доступных месяцев",
+        "По каким ключам связаны заявки, выдачи и срезы?",
+        "Убери фильтр по скорбаллу",
+        "Добавь долю DPD90+ по сумме",
+        "Вместо региона разбей по скорбаллу с шагом 100",
+        "Добавь регион как второй разрез",
+        "Убери только регион из разрезов",
+        "Добавь число активных кредитов",
+        "Как определяется активный кредит?",
+        "Оставь последние шесть доступных месяцев",
+        "Убери фильтр по продукту",
+        "Оставь только доли DPD30+ и DPD90+ по сумме",
+        "Добавь суммы плохого остатка DPD30+ и DPD90+",
+        "Оставь продукт POS",
+        "Добавь разрез по региону",
+        "Убери только скорбалл из разрезов",
+        "Добавь остаток портфеля",
+        "Чем DPD30+ по сумме отличается от DPD30+ по количеству?",
+        "Добавь число активных кредитов",
+        "Оставь последние три доступных месяца",
+        "Добавь продукт как второй разрез",
+        "Убери только продукт из разрезов"
+      ],
+      "assertions": [
+        "len(state['history']) == 60 and state['summary']",
+        "[g['field'] for g in state['plan']['groups']] == ['region']",
+        "state['plan']['period_from'] == '2026-04-01'",
+        "set(state['plan']['metrics']) == {'dpd30_balance_rate', 'dpd90_balance_rate', 'dpd30_principal_balance', 'dpd90_principal_balance', 'portfolio_principal_balance', 'active_loan_count'}",
+        "any((f['field'] == 'product' and f['value'] == 'POS' for f in state['plan']['filters']))",
+        "any((e['kind'] == 'llm' and e.get('stage') == 'summary' for e in app.inspect(sid)['traces']))",
+        "result['kind'] == 'knowledge' and result['sources']",
+        "result['plan'] == before",
+        "result['kind'] == 'analysis'",
+        "result['plan']['view'] == 'calendar'"
+      ]
+    }
+  ]
+}

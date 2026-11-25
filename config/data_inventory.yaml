@@ -1,0 +1,28 @@
+# Schema inventory template, NOT a claim that the fields exist.
+# Codex must inspect actual tables, fill sources, then mark verified or missing.
+status_legend: [unknown, verified, missing, planned]
+tables:
+  applications:
+    status: unknown
+    fields: [application_id, application_date, decision, channel, product, risk_score, customer_type, requested_amount]
+  loans:
+    status: unknown
+    fields: [loan_id, application_id, origination_date, principal_disbursed, interest_rate, term_months, product]
+  monthly_performance:
+    status: unknown
+    fields: [loan_id, as_of, mob, dpd, balance, principal_paid, interest_paid, fees_paid, charge_off, recovery]
+  cashflows:
+    status: unknown
+    fields: [loan_id, cashflow_date, amount, flow_type, actual_or_forecast]
+  risk_models:
+    status: unknown
+    fields: [loan_id, model_version, horizon, pd, lgd, ead, calibration_date]
+  economics:
+    status: unknown
+    fields: [origination_cost, servicing_cost, funding_curve, discount_curve, ftp_rate, fee_income]
+  accounting:
+    status: unknown
+    fields: [impairment_charge, provision_balance, average_gross_book, recognized_revenue, operating_cost]
+  capital:
+    status: unknown
+    fields: [allocated_economic_capital, rwa, methodology_version, allocation_date]

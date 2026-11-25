@@ -1,0 +1,25 @@
+id: mvp-04-three-month-deterioration
+fixture: synthetic_credit_mvp_v1
+snapshot: S1
+steps:
+- type: user
+  input: "Найди сегменты, где NPL30@4MOB ухудшается три месяца подряд в сопоставимых зрелых когортах."
+  expect:
+    operation: consecutive_deterioration
+    comparison_points: 4
+    deteriorating_transitions: 3
+    same_mob_comparison: true
+    maturity_enforced: true
+    planted_segment_found: partner_score_500_550@1
+- type: user
+  input: "Покажи месяцы, значения и n по каждому из четырёх наблюдений."
+  expect:
+    points_reported: 4
+    deltas_reported: 3
+    sample_size_by_point: true
+- type: user
+  input: "Создай черновик мониторинга на такое же ухудшение три раза подряд."
+  expect:
+    rule_type: consecutive_deterioration
+    worsening_transitions: 3
+    pinned_metric_version: npl30_4mob@1.0

@@ -1,0 +1,28 @@
+# Inspect real data before changing availability from unknown.
+# `unknown` means neither present nor absent has been verified.
+fields:
+  loan_id: {status: unknown, source: null}
+  application_id: {status: unknown, source: null}
+  application_date: {status: unknown, source: null}
+  booking_date: {status: unknown, source: null}
+  snapshot_as_of: {status: unknown, source: null}
+  mob: {status: unknown, source: null}
+  dpd: {status: unknown, source: null}
+  balance: {status: unknown, source: null}
+  issued_amount: {status: unknown, source: null}
+  approved: {status: unknown, source: null}
+  channel: {status: unknown, source: null}
+  partner_id: {status: unknown, source: null}
+  product: {status: unknown, source: null}
+  risk_score: {status: unknown, source: null}
+  new_repeat: {status: unknown, source: null}
+  policy_version: {status: unknown, source: null}
+  credit_loss_actual: {status: unknown, source: null}
+  pd: {status: unknown, source: null}
+  lgd: {status: unknown, source: null}
+  ead: {status: unknown, source: null}
+  funding_cost: {status: unknown, source: null}
+  operating_cost: {status: unknown, source: null}
+  interest_income: {status: unknown, source: null}
+  cashflow_forecast: {status: unknown, source: null}
+  discount_curve: {status: unknown, source: null}

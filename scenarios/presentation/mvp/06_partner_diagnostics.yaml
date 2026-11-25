@@ -1,0 +1,29 @@
+id: mvp-06-partner-diagnostics
+fixture: synthetic_credit_mvp_v1
+snapshot: S1
+steps:
+- type: user
+  input: "Какие партнёры наращивают выдачи, но ухудшают качество? Сравни объём, approval и зрелый NPL."
+  expect:
+    operation: partner_diagnostics
+    partner_id_present: true
+    volume_and_quality_reported: true
+    maturity_enforced: true
+- type: user
+  input: "У худшего партнёра проблема во всём потоке или только у новых клиентов со score 500–550?"
+  expect:
+    drilldown_contains: new_repeat,score_bucket
+    period_preserved: true
+    mix_vs_within_method_present: true
+    causal_claim: false
+- type: user
+  input: "Сколько там Profit и NPV? Если нет ставок фондирования и cashflows, скажи прямо."
+  expect:
+    economic_status: unavailable
+    missing_inputs_present: true
+    no_proxy_profit: true
+- type: user
+  input: "Сохрани только проблемную часть потока и добавь в черновик мониторинга."
+  expect:
+    saved_segment_present: true
+    monitor_draft_present: true

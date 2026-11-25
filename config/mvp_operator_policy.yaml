@@ -1,0 +1,28 @@
+# Explicit defaults for demo only; validate with bank business owner before production.
+anomaly_discovery:
+  max_conjunction_depth: 2
+  min_sample_size: 200
+  min_effect_pp: 1.0
+  multiple_testing: bonferroni_hoeffding_when_significance_claimed
+  familywise_alpha: 0.05
+  assumptions: independent_loans_with_bounded_bad_balance_fraction
+  significance_without_valid_test: forbidden
+  ranking_fallback: excess_bad_exposure_for_balance_weighted_metrics
+consecutive_deterioration:
+  worsening_transitions: 3
+  required_comparable_points: 4
+  missing_month_behavior: do_not_infer
+  min_sample_size_per_point: 200
+  min_delta_pp: 0.0
+early_warning:
+  same_mob_required: true
+  min_sample_size: 200
+  unapproved_forecast: unavailable
+partner_diagnostics:
+  profitability_when_missing_inputs: unavailable
+  mix_decomposition_method: require_explicit_method
+  min_sample_size: 200
+monitoring:
+  snapshot_idempotency: true
+  reject_immature_metric: true
+  reject_insufficient_sample: true

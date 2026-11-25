@@ -1,0 +1,20 @@
+id: mvp-01-existing-basic-analysis
+fixture: synthetic_credit_mvp_v1
+snapshot: S1
+steps:
+- type: user
+  input: "Покажи approval rate по partner за второй квартал 2026."
+  expect:
+    intent: analyze
+    metric: approval_rate@1.0
+    status: observed
+    snapshot: S1
+    provenance_present: true
+- type: user
+  input: "Разбей по new/repeat и покажи количество заявок."
+  expect:
+    intent: analyze
+    previous_period_preserved: true
+    previous_channel_preserved: true
+    group_by_contains: new_repeat
+    counts_provided: true

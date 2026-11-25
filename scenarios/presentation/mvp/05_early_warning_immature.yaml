@@ -1,0 +1,27 @@
+id: mvp-05-early-warning-immature
+fixture: synthetic_credit_mvp_v1
+snapshot: S1
+steps:
+- type: user
+  input: "Что с самыми свежими выдачами? По ним NPL30@4MOB ещё не созрел — ищи ранние сигналы."
+  expect:
+    operation: early_warning
+    npl30_4mob_status: immature
+    observed_early_metric_present: true
+    no_fabricated_observed_mob4: true
+- type: user
+  input: "Сравни раннюю просрочку с историческими когортами ровно на таком же MOB."
+  expect:
+    age_matched_reference: true
+    maturity_enforced: true
+    sample_size_reported: true
+- type: user
+  input: "Прогнозируй итоговый NPL30@4MOB, если прогностическая модель не подключена."
+  expect:
+    forecast_status: unavailable
+    no_guessed_forecast: true
+- type: user
+  input: "Сохрани монитор на наблюдаемый ранний показатель, а не на незрелый NPL."
+  expect:
+    monitoring_metric_is_observable: true
+    excludes_immature_npl_rule: true

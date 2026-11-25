@@ -1,0 +1,13 @@
+# These are design decisions only; none of the real data inputs have been verified.
+metrics:
+  approval_rate: {stage: core, readiness: unverified}
+  npl30_4mob: {stage: core, readiness: unverified}
+  mix_shift_contribution: {stage: core, readiness: unverified}
+  net_charge_off_rate: {stage: conditional, readiness: unverified}
+  el_12m_model: {stage: economic, readiness: blocked_on_pd_lgd_ead}
+  npv_lifetime_model: {stage: economic, readiness: blocked_on_forecast_cost_discount}
+  profit_contribution_forecast_pre_tax: {stage: economic, readiness: blocked_on_el_ftp_costs}
+  cor_provisions_annualized: {stage: accounting, readiness: blocked_on_provisions_balances}
+  profit_reported_pre_tax: {stage: accounting, readiness: blocked_on_gl_allocation}
+  raroc: {stage: capital, readiness: blocked_on_economic_capital}
+  rorwa: {stage: capital, readiness: blocked_on_rwa}
