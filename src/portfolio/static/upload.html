@@ -1,20 +1,12 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Формат загрузки · Портфель</title><link rel="stylesheet" href="/static/app.css"></head>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Данные портфеля</title><link rel="stylesheet" href="/static/app.css"></head>
 <body><header><a class="brand" href="/">← Портфель</a><a href="/prepare">Подготовка данных</a></header>
-<main class="upload-help"><section class="panel"><h1>Какие данные загружать</h1>
-<p>Основной вариант — три файла. Все стандартные имена lower_snake_case. CSV UTF-8, запятая/точка с запятой/табуляция, даты YYYY-MM-DD, суммы в рублях.</p>
-<ul><li><strong>applications.csv</strong>: одна строка на заявку. application_id, customer_id, application_date, decision, product. При decision=2 заполнены loan_id, origination_date, original_principal_amount, interest_rate, original_term_months; при 0/1 кредитные поля пустые. Отдельного файла выдач не требуется.</li>
-<li>В тот же файл можно включить все обычные и БКИ-признаки. Внутренний score и bki__score — разные поля. Если переданы features_as_of / bki_as_of, их даты проверяются относительно заявки. Новые поля появятся в «Колонках» для выбора типов и использования.</li>
-<li><strong>monthly.csv</strong>: loan_id, snapshot_date, principal_balance, status; days_past_due необязателен. Срезы на конец месяца с выдачи до покрытия или закрытия.</li>
-<li><strong>overdue.csv</strong>: customer_id, loan_id, overdue_start_date, overdue_end_date. Файл обязателен; если просрочек нет, оставьте заголовки без строк.</li></ul>
-<h2>Расшифровки кодов</h2><p>Тип, назначение, единицы и словарь — метаданные каждого поля в каталоге. Они видны и в настройке колонок.</p><div id="codeDictionaries"></div>
-<p>Необязательный раздельный вариант: features.csv и bki.csv содержат application_id, as_of при наличии и признаки. Различающиеся значения одного признака не выбираются произвольно: конфликт записывается в журнал, значение становится пропуском.</p>
-<p>В первый день просрочки DPD=1. Обе границы включаются; пустое окончание — открытый период. Для исторического расчёта используем дату среза. Итоговый DPD=max(monthly, overdue): monthly90 сохраняется и без календарного эпизода.</p>
-<p>Ошибочные основные факты исключаются с журналом, ошибки признаков становятся пропусками. Корректная заявка сохраняется при исключении кредитной части. Витрина содержит и невыданные заявки. Пропуски не заменяются нулевым риском.</p>
-<p>Создайте набор, загрузите файлы, проверьте колонки, соберите и явно опубликуйте новую версию. До публикации текущий анализ не меняется, старые результаты сохраняются. ZIP не принимается.</p>
-</section><section class="panel"><h2>Синтетика: июнь → июль → август → сентябрь 2026</h2><p>make data создаёт папки data/local/snapshots/{дата} без архивов. Загружайте три CSV из одной папки.</p><div id="sourceExamples"></div>
-<p><a href="/api/demo-data/SYNTHETIC_WALKTHROUGH.md">Сценарий и ожидаемые аномалии</a> · <a href="/api/demo-data/UPLOAD_FORMAT.md">Полное описание формата</a></p></section></main>
-<script>
-fetch('/api/catalog').then(r=>r.json()).then(c=>{for(const [role,table] of Object.entries(c.tables))for(const field of Object.values(table.fields)){if(!field.value_labels)continue;const p=document.createElement('p');p.textContent=field.name+' ('+field.title+'): '+Object.entries(field.value_labels).map(([code,title])=>code+' — '+title).join('; ');document.getElementById('codeDictionaries').append(p);}});
-for(const at of ['2026-06-30','2026-07-31','2026-08-31','2026-09-30']){const p=document.createElement('p');p.append(document.createTextNode(at+': '));for(const name of ['applications.csv','monthly.csv','overdue.csv']){const a=document.createElement('a');a.href='/api/demo-data/'+at+'/'+name;a.textContent=name;p.append(a,document.createTextNode(' · '));}document.getElementById('sourceExamples').append(p);}
-</script></body></html>
+<main class="upload-help"><section class="panel"><h1>Какие данные нужны</h1>
+<p>Поддерживаются Excel (.xlsx), Parquet и CSV. Один файл соответствует одной части. Если в Excel несколько листов, выберите нужный. Даты — календарные даты, суммы — рубли, пустые ячейки — пропуски.</p>
+<h2>Заявки и выдачи</h2><p>Одна строка — одна заявка и максимум один кредит. Нужны идентификаторы заявки и клиента, дата заявки, решение и продукт. Для выданного кредита — его идентификатор, дата выдачи, сумма, ставка и срок. Все обычные и БКИ-признаки можно включить сюда же; они появятся в настройках колонок. Внутренний скор и скор БКИ — разные признаки.</p>
+<p>Назначение колонки решения в настройках — <code>decision</code>. Расшифровки кодов каждого поля показаны на экране колонок из общего каталога.</p>
+<h2>Срезы портфеля</h2><p>Для каждого кредита — дата среза на конец месяца, остаток и статус. Нужна история с выдачи до текущего среза или закрытия. DPD можно передать, например для дефолта без календарной просрочки.</p>
+<h2>Периоды просрочки</h2><p>Клиент, кредит, дата начала и дата окончания. Окончание может быть пустым. Обе границы включаются: в первый день DPD=1. Для открытого периода используем дату среза. Итоговый DPD — максимум значения среза и расчёта по периодам. Если просрочек нет, передайте пустую таблицу с названиями колонок.</p>
+<h2>Необязательные отдельные признаки</h2><p>Обычные и БКИ-признаки можно передать отдельно, со связью по заявке. При наличии даты признака она должна быть не позже заявки.</p>
+<h2>Проверка и публикация</h2><p>Проверьте назначение колонок, соберите данные и передайте их в анализ. До публикации рабочий портфель не меняется. Ошибки основных фактов исключаются с записью в журнал, ошибки признаков становятся пропусками. Старые результаты сохраняются.</p>
+</section></main></body></html>

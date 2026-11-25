@@ -438,6 +438,7 @@ class Preparation:
                     PRIMARY KEY(build_id,name));
                 CREATE TABLE IF NOT EXISTS prep_batches(id TEXT PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS prep_sources(id TEXT PRIMARY KEY, kind TEXT, content BLOB, value TEXT);
+                CREATE TABLE IF NOT EXISTS prep_source_originals(id TEXT PRIMARY KEY, content BLOB);
                 CREATE TABLE IF NOT EXISTS prep_slots(batch_id TEXT, kind TEXT, source_id TEXT,
                     PRIMARY KEY(batch_id,kind));
                 CREATE TABLE IF NOT EXISTS prep_batch_builds(batch_id TEXT, build_id TEXT,
@@ -445,7 +446,7 @@ class Preparation:
                 CREATE TABLE IF NOT EXISTS prep_builds(id TEXT PRIMARY KEY, batch_id TEXT, value TEXT,
                     bundle BLOB, mart BLOB);
             """)
-            for table in ("prep_sources", "prep_builds", "prep_outputs", "prep_column_versions"):
+            for table in ("prep_sources", "prep_source_originals", "prep_builds", "prep_outputs", "prep_column_versions"):
                 for action in ("UPDATE", "DELETE"):
                     repo.db.execute(
                         f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action} "
@@ -500,12 +501,23 @@ class Preparation:
                 for r in self.repo.db.execute("SELECT id FROM prep_batches ORDER BY rowid DESC")
             ]
 
-    def stage(self, bid, kind, content):
+    def stage(self, bid, kind, content, *, format="csv", sheet=None):
+        from .source_formats import normalize
+
+        original = content
+        limit = self.repo.catalog.data["limits"]["max_upload_bytes"]
+        if len(content) > limit:
+            raise ValueError("Слишком большой файл")
+        content, sheet = normalize(content, format, sheet, limit=limit)
         with self.repo.lock:
             self.batch(bid)
             headers, rows, _ = read_source(content, kind, self.repo.catalog, strict_headers=False)
-            sid = digest({"kind": kind, "sha256": hashlib.sha256(content).hexdigest()})
-            value = {"id": sid, "kind": kind, "columns": headers, "rows": len(rows)}
+            identity = {"kind": kind, "sha256": hashlib.sha256(original).hexdigest()}
+            if format != "csv":
+                identity.update(format=format, sheet=sheet)
+            sid = digest(identity)
+            value = {"id": sid, "kind": kind, "columns": headers, "rows": len(rows), "format": format, "sheet": sheet}
+            self.repo.db.execute("INSERT OR IGNORE INTO prep_source_originals VALUES(?,?)", (sid, original))
             self.repo.db.execute(
                 "INSERT OR IGNORE INTO prep_sources VALUES(?,?,?,?)",
                 (sid, kind, content, json.dumps(value)),

@@ -132,14 +132,27 @@ def create_app(service):
         return service.preparation.batch(bid)
 
     @app.put("/api/preparation/batches/{bid}/sources/{kind}")
-    async def preparation_source(bid: str, kind: str, request: Request):
+    async def preparation_source(bid: str, kind: str, request: Request, format: str = "csv", sheet: str | None = None):
         chunks, size = [], 0
         async for chunk in request.stream():
             size += len(chunk)
             if size > service.repo.catalog.data["limits"]["max_upload_bytes"]:
-                raise HTTPException(413, "Слишком большой CSV")
+                raise HTTPException(413, "Слишком большой файл")
             chunks.append(chunk)
-        return await asyncio.to_thread(service.preparation.stage, bid, kind, b"".join(chunks))
+        return await asyncio.to_thread(service.preparation.stage, bid, kind, b"".join(chunks), format=format, sheet=sheet)
+
+    @app.post("/api/preparation/workbook-sheets")
+    async def preparation_sheets(request: Request):
+        from .source_formats import sheets
+
+        chunks, size = [], 0
+        limit = service.repo.catalog.data["limits"]["max_upload_bytes"]
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(413, "Слишком большой файл")
+            chunks.append(chunk)
+        return {"sheets": await asyncio.to_thread(sheets, b"".join(chunks), limit)}
 
     @app.delete("/api/preparation/batches/{bid}/sources/{kind}")
     def preparation_remove(bid: str, kind: str):

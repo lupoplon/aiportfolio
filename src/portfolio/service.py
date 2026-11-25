@@ -896,10 +896,20 @@ class Application:
 
     def publish_preparation(self, build_id):
         with self.repo.lock:
+            catalog = self.preparation.publication_catalog(build_id)
+            metadata = self.repo.metadata()
+            if (metadata.get("quality", {}).get("build_id") == build_id
+                    and catalog.data == self.repo.catalog.data):
+                # The current immutable build is already installed. Resume pending
+                # events, but do not parse and replace all facts a second time.
+                if any(item["name"] not in self.monitor_results for item in self.repo.objects("monitor")):
+                    self.recalculate()
+                self.monitoring.drain()
+                return metadata | {"monitors": self.monitors()}
             return self.upload(
                 self.preparation.publication_bundle(build_id),
                 replace=True, quality=self.preparation.publication_quality(build_id),
-                catalog=self.preparation.publication_catalog(build_id),
+                catalog=catalog,
             )
 
     def upload(self, content, *, replace=False, quality=None, catalog=None):

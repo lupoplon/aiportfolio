@@ -753,7 +753,7 @@ function table(cols, rows, segments = null, groupPeriods = false) {
         }
         const evidence = row._evidence?.[col.id];
         if (evidence) {
-          cell.title = JSON.stringify(evidence);
+          cell.title = "Расчёт по доступным наблюдениям выбранной группы";
           if (evidence.status === "PRELIMINARY") {
             cell.classList.add("preliminary");
             cell.append(node("span", " *"));
@@ -1837,22 +1837,6 @@ $("prevPage").onclick = () => {
 $("nextPage").onclick = () => {
   page++;
   renderTable();
-};
-$("exportCsv").onclick = () => {
-  const cols = analysis.columns,
-    escape = (v) => '"' + String(v ?? "").replaceAll('"', '""') + '"';
-  const text = [
-    cols.map((c) => escape(c.title)).join(";"),
-    ...analysis.rows.map((r) => cols.map((c) => escape(r[c.id])).join(";")),
-  ].join("\n");
-  const url = URL.createObjectURL(
-    new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" }),
-  );
-  const a = node("a");
-  a.href = url;
-  a.download = "portfolio-analysis.csv";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 function suggestMonitorName() {
   if (!plan) return;

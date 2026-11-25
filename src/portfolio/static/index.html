@@ -16,7 +16,7 @@
       <div class="header-tools"><a href="/configure">Определения</a>
         <a href="/prepare">Подготовка данных</a>
         <span id="dataStatus" class="badge">Нет данных</span
-        ><a href="/help/upload" target="_blank" rel="noopener">Формат загрузки и примеры</a><button id="inspectorButton" class="quiet">Память и выполнение</button>
+        ><a href="/help/upload" target="_blank" rel="noopener">Какие данные нужны</a><button id="inspectorButton" class="quiet">Память и выполнение</button>
       </div>
     </header>
     <div id="notification" role="status" hidden></div>
@@ -189,12 +189,7 @@
           <div class="empty-mark">↗</div>
           <h2>Загрузите кредитный портфель</h2>
           <p><a href="/prepare">Подготовка данных</a>: единый файл заявок, выдач и признаков; отдельно срезы и просрочки.</p>
-          <p>
-            Для знакомства создайте пример командой <code>make data</code
-            ><br />и загрузите CSV из <code>data/local/snapshots/2026-06-30</code> через «Подготовку данных».
-            Затем повторите для июля, августа и сентября.
-            <a href="/help/upload" target="_blank" rel="noopener">Формат CSV и скачать примеры</a>.
-          </p>
+
         </div>
         <section id="analysisPanel" class="panel" hidden>
           <div class="section-head">
@@ -210,7 +205,7 @@
           <div class="table-bar">
             <h3>Результаты расчёта</h3>
             <span id="rowCount" class="muted"></span
-            ><button id="exportCsv">Скачать CSV</button>
+            >
           </div>
           <div id="table" class="table-scroll"></div>
           <div class="pagination">

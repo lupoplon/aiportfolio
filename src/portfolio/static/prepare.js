@@ -23,10 +23,15 @@ async function refresh() {
  for(const [kind,title] of Object.entries(data.sources)){
   const card=el('div');card.className='prep-source';card.append(el('h3',title),el('p',hints[kind]));
   const current=batch?.sources[kind];card.append(el('small',current?'Загружено: '+current.rows+' строк · '+current.columns.length+' полей':'Не загружен'));
-  const input=el('input');input.type='file';input.accept='.csv';input.setAttribute('aria-label','Загрузить '+title);input.disabled=busy||!selected;
-  input.onchange=()=>{const file=input.files[0];if(file)run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind,{method:'PUT',headers:{'Content-Type':'text/csv'},body:file});$('status').textContent=title+': файл сохранён. Соберите витрину.';});};
+  const input=el('input');input.type='file';input.accept='.csv,.xlsx,.parquet';input.setAttribute('aria-label','Загрузить '+title);input.disabled=busy||!selected;
+  const sheetChoice=el('select');sheetChoice.hidden=true;sheetChoice.setAttribute('aria-label','Лист Excel: '+title);
+  const stageFile=(file,format,sheet)=>run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind+'?'+new URLSearchParams({format,...(sheet?{sheet}:{})}),{method:'PUT',body:file});$('status').textContent=title+': файл сохранён. Соберите витрину.';});
+  input.onchange=async()=>{const file=input.files[0];if(!file)return;const format=file.name.split('.').pop().toLowerCase();
+   sheetChoice.hidden=true;
+   try{if(format==='xlsx'){const data=await api('/api/preparation/workbook-sheets',{method:'POST',body:file});if(data.sheets.length>1){sheetChoice.replaceChildren(el('option','Выберите лист'),...data.sheets.map(name=>{const option=el('option',name);option.value=name;return option;}));sheetChoice.firstChild.value='';sheetChoice.hidden=false;sheetChoice.onchange=()=>{if(sheetChoice.value)stageFile(file,format,sheetChoice.value);};$('status').textContent='Выберите лист Excel для «'+title+'».';return;}}await stageFile(file,format);}catch(e){$('status').textContent=e.message;}
+  };
   const remove=el('button','Убрать из набора');remove.disabled=busy||!current;remove.onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind,{method:'DELETE'});$('status').textContent='Источник убран. Прежние сборки сохранены.';});
-  card.append(input,remove);(kind==='features'||kind==='bki'?optionalCards:$('sources')).append(card);
+  card.append(input,sheetChoice,remove);(kind==='features'||kind==='bki'?optionalCards:$('sources')).append(card);
  }
  $('sources').append(optional);
  $('build').disabled=busy||!['applications','monthly','overdue'].every(k=>batch?.sources[k]);
@@ -47,11 +52,9 @@ async function refresh() {
   for(const [kind,source] of Object.entries(report.sources)){const row=el('tr');for(const text of [titles[kind],source.input_rows??source.rows,source.retained_rows??source.rows])row.append(el('td',text));sourceTable.append(row);}n.append(sourceTable);
   if(report.issue_count){const details=el('details');details.append(el('summary','Проблемы в данных: '+report.issue_count));
    const labels={DUPLICATE_CONFLICT:'Конфликтующие дубли',DUPLICATE_IDENTICAL:'Одинаковые повторы',DUPLICATE_MAX_DPD:'Выбрана строка с максимальным DPD',TARGET_INVALID:'Некорректный таргет',TYPE_CONFLICT:'Некорректный тип',VALUE_INVALID:'Некорректное значение',JOIN_MISSING:'Нет связанного объекта',FUTURE_FEATURE:'Признак получен после заявки',UNKNOWN_OVERDUE:'Неизвестен таргет из журнала',OVERLAPPING_INTERVALS:'Пересекающиеся периоды',MISSING_OBSERVATION:'Отсутствует ожидаемый срез'};
-   for(const item of report.issues||[]){const action={NULL:'заменено пропуском',EXCLUDE:'исключено',COLLAPSE:'повтор обработан',UNKNOWN:'таргет неизвестен'}[item.action]||item.action;details.append(el('p',(titles[item.source]||item.source)+' · строка '+(item.row??'не передана')+' · '+(item.field||'ключ')+': '+(labels[item.reason]||item.reason)+' — '+action));}if(report.issue_count>(report.issues||[]).length)details.append(el('p','Показаны первые '+report.issues.length+' записей. Полный журнал — в CSV.'));n.append(details);
+   for(const item of report.issues||[]){const action={NULL:'заменено пропуском',EXCLUDE:'исключено',COLLAPSE:'повтор обработан',UNKNOWN:'таргет неизвестен'}[item.action]||item.action;details.append(el('p',(titles[item.source]||item.source)+' · строка '+(item.row??'не передана')+' · '+(item.field||'ключ')+': '+(labels[item.reason]||item.reason)+' — '+action));}if(report.issue_count>(report.issues||[]).length)details.append(el('p','Показаны первые '+report.issues.length+' записей. Уточните настройки колонок и пересоберите данные при необходимости.'));n.append(details);
   }
-  for(const [file,title] of [['mart.csv','Витрина CSV'],['dpd_components.csv','Компоненты DPD'],['data_issues.csv','Журнал очистки CSV']]){const a=el('a',title);a.href='/api/preparation/builds/'+build.id+'/'+file;n.append(a);}
-  const technical=el('details');technical.append(el('summary','Методика и версии'));for(const [file,title] of [['report.json','Технический отчёт'],['catalog.json','Каталог для CLI']]){const link=el('a',title);link.href='/api/preparation/builds/'+build.id+'/'+file;technical.append(link);}n.append(technical);
-  const publish=el('button','Передать в анализ и обновить мониторинги');publish.disabled=busy||!current;publish.onclick=()=>run(async()=>{const result=await api('/api/preparation/builds/'+build.id+'/publish',{method:'POST'});$('status').textContent='Данные переданы в анализ. Покрытие: '+result.coverage+'.';});n.append(publish);$('builds').append(n);
+  const publish=el('button','Передать в анализ и обновить мониторинги');publish.disabled=busy||!current;publish.onclick=()=>run(async()=>{$('status').textContent='Публикуем данные: проверяем историю, сохраняем снимок и пересчитываем мониторинги. Можно дождаться завершения без повторного нажатия.';const result=await api('/api/preparation/builds/'+build.id+'/publish',{method:'POST'});$('status').textContent='Данные переданы в анализ. Покрытие: '+result.coverage+'.';});n.append(publish);$('builds').append(n);
  }
  await renderColumns(batch);
 }
@@ -66,7 +69,7 @@ async function renderColumns(batch) {
  if(!batch){$('columnStatus').textContent='Создайте набор и загрузите файлы.';return;}
  const profile=await api('/api/preparation/batches/'+batch.id+'/columns');
  $('columnStatus').textContent=profile.version?'Настройки закреплены версией. Изменения требуют новой сборки.':'Типы предложены по данным. Проверьте смысл и единицы перед сохранением.';
- const header=el('tr');for(const label of ['Источник / поле','Наличие','Роль','Тип','Название','Единицы','Анализ','Поиск'])header.append(el('th',label));table.append(header);
+ const header=el('tr');for(const label of ['Источник / поле','Наличие','Роль','Тип','Название','Единицы','Фильтры и разрезы','Поиск проблемных сегментов'])header.append(el('th',label));table.append(header);
  const unitTitles={'':'Авто',number:'Число',ratio:'Доля',RUB:'Рубли',date:'Дата',category:'Категория'};
  for(const item of profile.columns){
   const setting=Object.fromEntries(['source','field','dtype','role','analytical_enabled','discovery_enabled','title','unit'].map(k=>[k,item[k]??null]));columnDraft.push(setting);columnInitial.set(item.source+"/"+item.field,JSON.stringify(setting));
@@ -79,8 +82,8 @@ async function renderColumns(batch) {
   const type=el('select');type.setAttribute('aria-label','Тип '+item.source+'.'+item.field);for(const value of ['TEXT','INTEGER','REAL','MONEY','DATE']){const o=el('option',value);o.value=value;type.append(o);}type.value=item.dtype;type.disabled=locked;type.onchange=()=>setting.dtype=type.value;
   const title=el('input');title.value=item.title;title.maxLength=100;title.setAttribute('aria-label','Название '+item.source+'.'+item.field);title.disabled=locked;title.oninput=()=>setting.title=title.value;
   const unit=el('select');unit.setAttribute('aria-label','Единицы '+item.source+'.'+item.field);for(const [value,label] of Object.entries(unitTitles)){const o=el('option',label);o.value=value;unit.append(o);}unit.value=item.unit||'';unit.disabled=locked;unit.onchange=()=>setting.unit=unit.value||null;
-  const enabled=el('input');enabled.type='checkbox';enabled.checked=item.analytical_enabled;enabled.disabled=locked;enabled.setAttribute('aria-label','В анализ '+item.source+'.'+item.field);
-  const discovery=el('input');discovery.type='checkbox';discovery.checked=item.discovery_enabled;discovery.disabled=locked||!enabled.checked;discovery.setAttribute('aria-label','В поиск '+item.source+'.'+item.field);
+  const enabled=el('input');enabled.type='checkbox';enabled.checked=item.analytical_enabled;enabled.disabled=locked;enabled.setAttribute('aria-label','Фильтры и разрезы '+item.source+'.'+item.field);
+  const discovery=el('input');discovery.type='checkbox';discovery.checked=item.discovery_enabled;discovery.disabled=locked||!enabled.checked;discovery.setAttribute('aria-label','Поиск проблемных сегментов '+item.source+'.'+item.field);
   enabled.onchange=()=>{setting.analytical_enabled=enabled.checked;if(!enabled.checked){setting.discovery_enabled=false;discovery.checked=false;}discovery.disabled=locked||!enabled.checked;};discovery.onchange=()=>setting.discovery_enabled=discovery.checked;
   role.onchange=()=>{setting.role=role.value||null;const spec=profile.roles?.[item.source]?.[role.value];
    if(spec){setting.dtype=spec.dtype;type.value=spec.dtype;setting.unit=null;unit.value='';if(spec.protected){setting.analytical_enabled=false;enabled.checked=false;setting.discovery_enabled=false;discovery.checked=false;}}
