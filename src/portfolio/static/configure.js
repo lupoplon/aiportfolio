@@ -42,7 +42,7 @@ function templateHint() {
 function addBand(b={label:'',lower:null,upper:null}) {
   const row=document.createElement('div'); row.className='band-row';
   for (const [key,label] of [['label','Название'],['lower','От, включительно'],['upper','До, не включая']]) {
-    const input=document.createElement('input'); input.dataset.key=key; input.placeholder=label; input.setAttribute('aria-label',label); input.value=b[key]??''; row.append(input);
+    const input=document.createElement('input'); input.dataset.key=key; input.placeholder=key==='label'?'Название (необязательно)':label; input.setAttribute('aria-label',label); input.value=b[key]??''; row.append(input);
   }
   const remove=document.createElement('button'); remove.type='button'; remove.textContent='Убрать'; remove.onclick=()=>row.remove(); row.append(remove); $('bands').append(row);
 }
@@ -59,7 +59,7 @@ function formDraft() {
     const field=$('groupField').value, type=$('groupKind').value;
     draft.group={field,kind:type};
     if (type==='bucket') draft.group.width=Number($('width').value);
-    if (type==='bands') draft.group.bands=[...$('bands').children].map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(input=>[input.dataset.key,input.dataset.key==='label'?input.value:fieldValue(field,input.value)])));
+    if (type==='bands') draft.group.bands=[...$('bands').children].filter(row=>[...row.querySelectorAll('input')].some(input=>input.value.trim())).map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(input=>[input.dataset.key,input.dataset.key==='label'?input.value:fieldValue(field,input.value)])));
   }
   if (kind==='segment') draft.predicate=[{field:$('filterField').value,op:$('filterOp').value,value:['is_null','not_null'].includes($('filterOp').value)?null:fieldValue($('filterField').value,$('filterValue').value)}];
   if (kind==='analytic') {

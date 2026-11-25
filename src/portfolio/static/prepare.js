@@ -69,7 +69,7 @@ async function renderColumns(batch) {
  if(!batch){$('columnStatus').textContent='Создайте набор и загрузите файлы.';return;}
  const profile=await api('/api/preparation/batches/'+batch.id+'/columns');
  $('columnStatus').textContent=profile.version?'Настройки закреплены версией. Изменения требуют новой сборки.':'Типы предложены по данным. Проверьте смысл и единицы перед сохранением.';
- const header=el('tr');for(const label of ['Источник / поле','Наличие','Роль','Тип','Название','Единицы','Фильтры и разрезы','Поиск проблемных сегментов'])header.append(el('th',label));table.append(header);
+ const header=el('tr');for(const label of ['Источник / поле','Наличие','Роль','Тип','Название','Единицы','Использовать в анализе'])header.append(el('th',label));table.append(header);
  const unitTitles={'':'Авто',number:'Число',ratio:'Доля',RUB:'Рубли',date:'Дата',category:'Категория'};
  for(const item of profile.columns){
   const setting=Object.fromEntries(['source','field','dtype','role','analytical_enabled','discovery_enabled','title','unit'].map(k=>[k,item[k]??null]));columnDraft.push(setting);columnInitial.set(item.source+"/"+item.field,JSON.stringify(setting));
@@ -82,14 +82,13 @@ async function renderColumns(batch) {
   const type=el('select');type.setAttribute('aria-label','Тип '+item.source+'.'+item.field);for(const value of ['TEXT','INTEGER','REAL','MONEY','DATE']){const o=el('option',value);o.value=value;type.append(o);}type.value=item.dtype;type.disabled=locked;type.onchange=()=>setting.dtype=type.value;
   const title=el('input');title.value=item.title;title.maxLength=100;title.setAttribute('aria-label','Название '+item.source+'.'+item.field);title.disabled=locked;title.oninput=()=>setting.title=title.value;
   const unit=el('select');unit.setAttribute('aria-label','Единицы '+item.source+'.'+item.field);for(const [value,label] of Object.entries(unitTitles)){const o=el('option',label);o.value=value;unit.append(o);}unit.value=item.unit||'';unit.disabled=locked;unit.onchange=()=>setting.unit=unit.value||null;
-  const enabled=el('input');enabled.type='checkbox';enabled.checked=item.analytical_enabled;enabled.disabled=locked;enabled.setAttribute('aria-label','Фильтры и разрезы '+item.source+'.'+item.field);
-  const discovery=el('input');discovery.type='checkbox';discovery.checked=item.discovery_enabled;discovery.disabled=locked||!enabled.checked;discovery.setAttribute('aria-label','Поиск проблемных сегментов '+item.source+'.'+item.field);
-  enabled.onchange=()=>{setting.analytical_enabled=enabled.checked;if(!enabled.checked){setting.discovery_enabled=false;discovery.checked=false;}discovery.disabled=locked||!enabled.checked;};discovery.onchange=()=>setting.discovery_enabled=discovery.checked;
+  const enabled=el('input');enabled.type='checkbox';enabled.checked=item.analytical_enabled;enabled.disabled=locked;enabled.setAttribute('aria-label','Использовать в анализе '+item.source+'.'+item.field);
+  enabled.onchange=()=>{setting.analytical_enabled=enabled.checked;setting.discovery_enabled=enabled.checked;};
   role.onchange=()=>{setting.role=role.value||null;const spec=profile.roles?.[item.source]?.[role.value];
-   if(spec){setting.dtype=spec.dtype;type.value=spec.dtype;setting.unit=null;unit.value='';if(spec.protected){setting.analytical_enabled=false;enabled.checked=false;setting.discovery_enabled=false;discovery.checked=false;}}
-   const mapped=busy||item.protected||Boolean(spec);type.disabled=mapped;title.disabled=mapped;unit.disabled=mapped;enabled.disabled=mapped;discovery.disabled=mapped||!enabled.checked;
+   if(spec){setting.dtype=spec.dtype;type.value=spec.dtype;setting.unit=null;unit.value='';if(spec.protected){setting.analytical_enabled=false;enabled.checked=false;setting.discovery_enabled=false;}}
+   const mapped=busy||item.protected||Boolean(spec);type.disabled=mapped;title.disabled=mapped;unit.disabled=mapped;enabled.disabled=mapped;
   };
-  for(const control of [type,title,unit,enabled,discovery]){const cell=el('td');cell.append(control);row.append(cell);}table.append(row);
+  for(const control of [type,title,unit,enabled]){const cell=el('td');cell.append(control);row.append(cell);}table.append(row);
  }
 }
 $('saveColumns').onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/columns',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({columns:columnDraft.filter(item=>JSON.stringify(item)!==columnInitial.get(item.source+"/"+item.field))})});$('status').textContent='Настройки сохранены новой версией. Соберите витрину, проверьте отчёт и передайте в анализ.';});

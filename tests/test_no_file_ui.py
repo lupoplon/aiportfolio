@@ -32,4 +32,4 @@ def test_analyst_pages_have_no_technical_downloads(app):
         assert "Каталог для CLI" not in script
         assert "report.json" not in script
         assert ".xlsx,.parquet" in script
-        assert "Поиск проблемных сегментов" in script
+        assert "Использовать в анализе" in script

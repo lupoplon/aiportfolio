@@ -408,8 +408,8 @@ def test_new_feature_can_be_configured_published_and_used_by_ui_and_chat(app, mo
             "snapshot_id": published.json()["snapshot_id"],
             "operation": {"kind": "discover_segments", "features": [field]},
         })
-        assert scan.status_code == 400
-        assert "DISCOVERY_DISABLED" in scan.json()["detail"]
+        # The single feature switch now admits both slicing and discovery.
+        assert scan.status_code == 200, scan.text
         next_snapshot = publish_sources(client, source_fixture())
         missing = client.post("/api/analyze", json={"session_id": sid, "plan": {
             "view": "segments", "metrics": ["issued_amount"], "groups": [{"field": field}],

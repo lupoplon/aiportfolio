@@ -28,8 +28,8 @@ class ColumnSetting(Strict):
 
     @model_validator(mode="after")
     def consistent(self):
-        if self.discovery_enabled and not self.analytical_enabled:
-            raise ValueError("Для поиска включите использование поля в анализе")
+        # Kept in persisted DTOs for compatibility; new settings use one set.
+        self.discovery_enabled = self.analytical_enabled
         allowed = {"RUB": {"MONEY"}, "ratio": {"REAL", "INTEGER"},
                    "number": {"REAL", "INTEGER"}, "date": {"DATE"}, "category": {"TEXT"}}
         if self.unit is not None and self.dtype not in allowed[self.unit]:
@@ -141,6 +141,7 @@ def profile(sources, catalog, settings):
                 "unit": None,
             }
             item = defaults | (setting or {})
+            item["discovery_enabled"] = bool(item["analytical_enabled"] and present)
             columns.append(item | {
                 "logical_name": mapped["name"] if mapped else known[1]["name"] if known else logical_name(source, field),
                 "role": role, "protected": protected, "present": present,
@@ -181,7 +182,7 @@ def catalog_for_columns(base, columns):
             peers = [c for c in columns if c.get("role") == role and not c["protected"]]
             present = any(c["present"] for c in peers)
             enabled = any(c["analytical_enabled"] for c in peers)
-            search = any(c["discovery_enabled"] for c in peers)
+            search = enabled and present
             for table in data["tables"].values():
                 if role in table["fields"]:
                     table["fields"][role].update(present=present, discovery_enabled=search)
@@ -207,7 +208,7 @@ def catalog_for_columns(base, columns):
             "name": name, "type": item["dtype"], "required": False,
             "title": item["title"] or field, "unit": item["unit"],
             "source": source, "source_field": field, "present": item["present"],
-            "discovery_enabled": item["discovery_enabled"],
+            "discovery_enabled": bool(item["analytical_enabled"] and item["present"]),
         }
         for role in ("applications", "loans"):
             if source == "loans" and role == "applications":

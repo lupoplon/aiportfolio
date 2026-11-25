@@ -829,10 +829,11 @@ function renderChart() {
       max: Math.max(...values) * 1.15 || 1,
     });
   }
-  for (const unit of units) {
-    const unitIds = ids.filter(id => source.columns.find(c => c.id === id)?.unit === unit);
-    if (units.length > 1) $("chart").append(node('h4', {RUB:'Суммы, руб.',ratio:'Доли, %',count:'Количество'}[unit] || unit));
-    unitIds.forEach((id, index) => renderMetricChart(id, index, unitIds, [unit], scales));
+  ids.forEach((id, index) => renderMetricChart(id, index, ids, units, scales));
+  const combinedChart = $("chart").querySelector("svg");
+  if (combinedChart) {
+    combinedChart.dataset.chartUnits = JSON.stringify(units);
+    combinedChart.setAttribute("aria-label", ids.map(id => source.columns.find(c => c.id === id)?.title || id).join(", ") + (plan.view === "segments" ? " по сегментам" : " по месяцам"));
   }
   for (const title of $("chart").querySelectorAll("svg title")) {
     title.parentElement.dataset.chartTooltip = title.textContent;
@@ -841,9 +842,9 @@ function renderChart() {
   $("chartTooltip").hidden = true;
   if (plan.view !== "segments") {
     for (const svg of $("chart").querySelectorAll("svg")) {
-    const unitIds = ids.filter(id => source.columns.find(c => c.id === id)?.unit === svg.dataset.chartUnit);
+    const unitIds = ids;
     const dates = [...new Set(source.rows.map((r) => r.period))].sort();
-    const right = 24;
+    const right = 24 + Math.max(0, units.length - 1) * 95;
     const width = (1000 - 78 - right) / Math.max(1, dates.length);
     if (svg)
       dates.forEach((date, i) => {
@@ -939,7 +940,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
       value.textContent = fmt(row[id], col.unit);
       svg.append(text, rect, value);
     });
-    const combined = [...$("chart").querySelectorAll("svg")].find(svg => svg.dataset.chartUnit === col.unit);
+    const combined = $("chart").querySelector("svg");
     if (combined) combined.append(...svg.childNodes);
     else $("chart").append(svg);
     return;
@@ -1040,6 +1041,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
       {
         x: unitIndex ? W - R + 10 + (unitIndex - 1) * 95 : L,
         y: 12,
+        "data-axis-unit": col.unit,
         "font-size": 10,
       },
       ({RUB:"₽",ratio:"%",count:"шт."}[col.unit]||col.unit),
@@ -1047,7 +1049,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
   for (let i = 0; drawAxis && i < 5; i++) {
     const v = min + ((max - min) * i) / 4,
       y = sy(v);
-    elem("line", { x1: L, y1: y, x2: W - R, y2: y, stroke: "#e9eeec" });
+    if (unitIndex === 0) elem("line", { x1: L, y1: y, x2: W - R, y2: y, stroke: "#e9eeec" });
     elem(
       "text",
       {
@@ -1231,11 +1233,11 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
     const legend = node("span");
     const dot = node("span", undefined, "dot");
     dot.style.background = color;
-    legend.append(dot, document.createTextNode(displayKey));
+    legend.append(dot, document.createTextNode(displayKey + " · " + ({RUB:"₽",ratio:"%",count:"шт."}[col.unit]||col.unit)));
     $("legend").append(legend);
     si++;
   }
-  const combined = [...$("chart").querySelectorAll("svg")].find(item => item.dataset.chartUnit === col.unit);
+  const combined = $("chart").querySelector("svg");
   if (combined) combined.append(...svg.childNodes);
   else $("chart").append(svg);
 }
@@ -1539,10 +1541,6 @@ document.addEventListener("keydown", (event) => {
     closeMetricMenu(true);
   }
 });
-$("calculate").onclick = () => {
-  closeMetricMenu();
-  calculate();
-};
 $("metrics").onchange = (event) => {
   const checked = $("metrics").querySelectorAll("input:checked");
   if (!checked.length) {
@@ -1642,9 +1640,7 @@ $("sessions").onchange = async () => {
     if (analysis) renderAnalysis();
     else {
       $("analysisPanel").hidden = true;
-      notify(
-        "Контекст восстановлен. Нажмите «Рассчитать» для актуальных данных.",
-      );
+      await calculate();
     }
     localStorage.setItem("portfolio_session", session.id);
   } catch (e) {
@@ -1774,7 +1770,7 @@ function addBand(band = null) {
           input.append(option);
         }
       } else {
-        input.placeholder = placeholder;
+        input.placeholder = index ? placeholder : "Название (необязательно)";
         if (index) {
           input.type = "number";
           input.step = "any";

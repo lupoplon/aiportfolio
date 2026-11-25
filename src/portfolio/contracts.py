@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -27,9 +28,30 @@ class Condition(Strict):
 
 
 class Band(Strict):
-    label: str = Field(min_length=1, max_length=80)
+    label: str = Field(default="", max_length=80)
     lower: Value = None
     upper: Value = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def automatic_label(cls, value):
+        if not isinstance(value, dict):
+            return value
+        label = value.get("label")
+        if label is not None and (not isinstance(label, str) or label.strip()):
+            return value
+        lower, upper = value.get("lower"), value.get("upper")
+        def display(bound, missing):
+            if bound is None:
+                return missing
+            if isinstance(bound, float) and bound.is_integer():
+                return str(int(bound))
+            if isinstance(bound, str) and re.fullmatch(r"\d{4}-\d{2}-01", bound):
+                return bound[:7]
+            return str(bound)
+        separator = " - " if isinstance(lower, str) or isinstance(upper, str) else "-"
+        generated = ("[" if lower is not None else "(") + display(lower, "-∞") + separator + display(upper, "+∞") + ")"
+        return value | {"label": generated}
 
 
 class Group(Strict):
