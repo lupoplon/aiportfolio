@@ -69,7 +69,7 @@ def test_empty_episodes_produce_zero_dpd():
     assert rows[0]["days_past_due"] == "0"
 
 
-def test_assemble_requires_episodes_and_rejects_ready_dpd():
+def test_assemble_requires_episodes_and_validates_monthly_schema():
     from portfolio.demo import bundles
 
     raw = bundles(Catalog(), count=12)["2026-06-01"]
@@ -85,7 +85,7 @@ def test_assemble_requires_episodes_and_rejects_ready_dpd():
         assemble(sources, Catalog())
     sources["overdue"] = b"customer_id,loan_id,overdue_start_date,overdue_end_date\n"
     result = assemble(sources, Catalog())
-    with pytest.raises(ValueError, match="DERIVED_FIELD_NOT_ALLOWED"):
+    with pytest.raises(ValueError, match="FIELD_ABSENT"):
         assemble(
             sources | {"monthly": b"loan_id,snapshot_date,days_past_due\nL1,2026-01-31,0\n"},
             Catalog(),

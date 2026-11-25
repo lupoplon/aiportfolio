@@ -2,7 +2,7 @@
 
 Ниже концептуальный целевой контракт, не буквальная схема текущего API.
 Реальные DTO — src/portfolio/contracts.py, mvp_contracts.py и
-analysis_tools.py; расширения не переименовывают существующие публичные поля.
+analysis_tools.py, columns.py; расширения не переименовывают существующие публичные поля.
 Статус функций — в [этапах](design/IMPLEMENTATION_STAGES.md).
 
 - `MetricSpec(id, version, formula_ref, unit, grain, inputs, eligibility, maturity, horizon, aggregation, status, owner, valid_from, valid_to)`.

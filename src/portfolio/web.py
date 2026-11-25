@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .analysis_tools import AnalysisToolCall
+from .columns import ColumnSettings
 from .contracts import Plan
 
 
@@ -143,25 +144,37 @@ def create_app(service):
     def preparation_remove(bid: str, kind: str):
         return service.preparation.remove(bid, kind)
 
+    @app.get("/api/preparation/batches/{bid}/columns")
+    def preparation_columns(bid: str):
+        return service.preparation.columns(bid)
+
+    @app.put("/api/preparation/batches/{bid}/columns")
+    def preparation_configure_columns(bid: str, payload: ColumnSettings):
+        return service.preparation.configure_columns(bid, payload)
+
     @app.post("/api/preparation/batches/{bid}/build")
     def preparation_build(bid: str):
         return service.preparation.build(bid)
 
     @app.get("/api/preparation/builds/{build_id}/{filename}")
     def preparation_download(build_id: str, filename: str):
-        field = {"mart.csv": "mart"}.get(filename)
+        field = {
+            "mart.csv": "mart", "dpd_components.csv": "dpd_components.csv",
+            "data_issues.csv": "data_issues.csv", "report.json": "report.json",
+            "catalog.json": "catalog.json",
+        }.get(filename)
         if field is None:
             raise HTTPException(404, "Результат не найден")
         return Response(
             service.preparation.output(build_id, field),
-            media_type="application/zip" if field == "bundle" else "text/csv; charset=utf-8",
+            media_type="application/json" if filename.endswith(".json") else "text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     @app.post("/api/preparation/builds/{build_id}/publish")
     def preparation_publish(build_id: str):
         with service.repo.lock:
-            return service.upload(service.preparation.publication_bundle(build_id))
+            return service.publish_preparation(build_id)
 
     @app.get("/api/status")
     def status():

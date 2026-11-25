@@ -70,10 +70,11 @@ def test_duplicates_conflicts_missing_links_and_columns():
     same = src | {"loans": csv_bytes(loans + [loans[0]])}
     assert assemble(same, Catalog())["report"]["duplicates"]["loans"] == 1
     bad = dict(loans[0], original_principal_amount="999")
-    with pytest.raises(ValueError, match="DUPLICATE_CONFLICT"):
-        assemble(src | {"loans": csv_bytes(loans + [bad])}, Catalog())
-    with pytest.raises(ValueError, match="JOIN_MISSING"):
-        assemble(src | {"features": b"application_id,x\nmissing,1\n"}, Catalog())
+    cleaned = assemble(src | {"loans": csv_bytes(loans + [bad])}, Catalog())
+    assert cleaned["report"]["counts"]["loans"] == len(loans) - 1
+    assert any(i["reason"] == "DUPLICATE_CONFLICT" for i in cleaned["report"]["issues"])
+    orphan = assemble(src | {"features": b"application_id,x\nmissing,1\n"}, Catalog())
+    assert any(i["reason"] == "JOIN_MISSING" for i in orphan["report"]["issues"])
     with pytest.raises(ValueError, match="FIELD_ABSENT"):
         assemble(src | {"monthly": b"loan_id,snapshot_date\nL1,2026-06-30\n"}, Catalog())
 
@@ -88,8 +89,11 @@ def test_staging_isolated_immutable_and_restart_safe(app):
     first = prep.build(batch["id"])
     assert first == prep.build(batch["id"])
     original = prep.bundle(first["id"])
-    with pytest.raises(ValueError):
-        prep.stage(batch["id"], "loans", b"wrong\nvalue\n")
+    prep.stage(batch["id"], "loans", b"wrong\nvalue\n")
+    with pytest.raises(ValueError, match="FIELD_ABSENT"):
+        prep.build(batch["id"])
+    assert prep.bundle(first["id"]) == original
+    prep.stage(batch["id"], "loans", parts()["loans"])
     assert prep.build(batch["id"]) == first
     prep.stage(batch["id"], "features", b"application_id,new_field\n")
     newer = prep.build(batch["id"])
@@ -159,10 +163,11 @@ def test_optional_feature_enrichment_and_no_future_leakage():
     with zipfile.ZipFile(io.BytesIO(result["bundle"])) as z:
         enriched = list(csv.DictReader(io.StringIO(z.read("loans.csv").decode())))
     assert next(r for r in enriched if r["application_id"] == key)["score"] == "789"
-    with pytest.raises(ValueError, match="FUTURE_FEATURE"):
-        assemble(src | {"features": csv_bytes([feature | {"as_of": "2099-01-01"}])}, Catalog())
-    with pytest.raises(ValueError, match="DUPLICATE_CONFLICT"):
-        assemble(src | {"features": csv_bytes([feature, feature | {"score": "700"}])}, Catalog())
+    future = assemble(src | {"features": csv_bytes([feature | {"as_of": "2099-01-01"}])}, Catalog())
+    assert any(i["reason"] == "FUTURE_FEATURE" for i in future["report"]["issues"])
+    conflict = assemble(src | {"features": csv_bytes([feature, feature | {"score": "700"}])}, Catalog())
+    assert any(i["reason"] == "DUPLICATE_CONFLICT" and i["action"] == "NULL"
+               for i in conflict["report"]["issues"])
     missing = dict(apps[0])
     missing.pop("application_date")
     with pytest.raises(ValueError, match="FIELD_ABSENT"):
@@ -217,8 +222,8 @@ def test_schema_changes_nulls_and_failed_build_do_not_change_previous(app):
     monthly = list(csv.DictReader(io.StringIO(src["monthly"].decode())))
     monthly[0]["loan_id"] = "unknown"
     prep.stage(batch["id"], "monthly", csv_bytes(monthly))
-    with pytest.raises(ValueError):
-        prep.build(batch["id"])
+    partial = prep.build(batch["id"])
+    assert partial["report"]["quality"]["status"] == "PARTIAL"
     assert app.repo.metadata() == live
     assert prep.output(first["id"], "mart") == original
 

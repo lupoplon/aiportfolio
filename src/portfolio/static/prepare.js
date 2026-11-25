@@ -1,8 +1,10 @@
 const $ = id => document.getElementById(id);
 const titles = {applications:'Анкеты',loans:'Выдачи',monthly:'Срезы портфеля',overdue:'Просрочки',features:'Признаки',bki:'Признаки БКИ'};
-const hints = {applications:'Ключ application_id',loans:'Ключ loan_id; связь application_id',monthly:'Ключ loan_id + snapshot_date; без DPD',overdue:'Клиент, кредит, начало, окончание; пустое окончание — продолжается',features:'Ключ application_id; необязательно',bki:'Ключ application_id; необязательно'};
+const hints = {applications:'Ключ application_id',loans:'Ключ loan_id; связь application_id',monthly:'Ключ loan_id + snapshot_date; DPD необязателен, итог — максимум двух источников',overdue:'Клиент, кредит, начало, окончание; пустое окончание — продолжается',features:'Ключ application_id; необязательно',bki:'Ключ application_id; необязательно'};
 let selected = null;
 let busy = false;
+let columnDraft = [];
+let columnInitial = new Map();
 function el(tag, text) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text;return n;}
 async function api(url, options={}) {const r=await fetch(url,options);const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Проверьте параметры запроса');return data;}
 async function run(fn) {if(busy)return;busy=true;$('status').textContent='Выполняется…';document.querySelectorAll('button,input,select').forEach(n=>n.disabled=true);try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;await refresh().catch(e=>$('status').textContent=e.message);}}
@@ -28,19 +30,60 @@ async function refresh() {
  $('builds').replaceChildren();
  for(const build of batch?.builds||[]){
   const n=el('div');n.className='prep-result';const report=build.report;
-  const current=Object.keys(batch.sources).length===Object.keys(build.sources).length&&Object.entries(build.sources).every(([k,v])=>batch.sources[k]?.id===v);
+  const current=Object.keys(batch.sources).length===Object.keys(build.sources).length&&Object.entries(build.sources).every(([k,v])=>batch.sources[k]?.id===v)&&(report.column_config_version??null)===(batch.column_version??null);
   n.append(el('h3','Сборка на '+report.coverage),el('p',report.counts.loans+' кредитов · '+report.counts.applications+' анкет · '+report.counts.monthly+' наблюдений'));
+  if(report.quality?.status==='PARTIAL')n.append(el('p','Часть основных данных исключена или неизвестна. Расчёт относится к очищенной базе; снижение показателя не считается восстановлением риска.'));
   if(!current)n.append(el('p','Исходники изменены. Эта сборка сохранена; для новых данных соберите витрину заново.'));
-  const info=el('ul');for(const [k,v] of Object.entries(report.duplicates))if(v)info.append(el('li',titles[k]+': одинаковых повторов убрано '+v));
+  const info=el('ul');for(const [k,v] of Object.entries(report.duplicates))if(v)info.append(el('li',titles[k]+': повторов обработано '+v));
   for(const [k,v] of Object.entries(report.joins))if(report.sources[k])info.append(el('li',titles[k]+': без признаков '+v.unmatched_applications+' анкет'));
   if(report.overdue)info.append(el('li','Просрочки: '+report.overdue.episode_count+' периодов, '+report.overdue.open_episodes+' открытых. Начало и окончание включаются в расчёт.'));
   if(report.unregistered_features.length)info.append(el('li','Дополнительные колонки в витрине (пока не зарегистрированы для фильтров приложения): '+report.unregistered_features.join(', ')));
   for(const warning of report.warnings)info.append(el('li',warning.replace(/^(features|bki):/,(_,k)=>titles[k]+':')));n.append(info);
-  for(const [file,title] of [['mart.csv','Скачать витрину CSV']]){const a=el('a',title);a.href='/api/preparation/builds/'+build.id+'/'+file;n.append(a);}
+  const sourceTable=el('table');
+  const head=el('tr');for(const text of ['Источник','Входных строк','В сборке'])head.append(el('th',text));sourceTable.append(head);
+  for(const [kind,source] of Object.entries(report.sources)){const row=el('tr');for(const text of [titles[kind],source.input_rows??source.rows,source.retained_rows??source.rows])row.append(el('td',text));sourceTable.append(row);}n.append(sourceTable);
+  if(report.issue_count){const details=el('details');details.append(el('summary','Проблемы в данных: '+report.issue_count));
+   const labels={DUPLICATE_CONFLICT:'Конфликтующие дубли',DUPLICATE_IDENTICAL:'Одинаковые повторы',DUPLICATE_MAX_DPD:'Выбрана строка с максимальным DPD',TARGET_INVALID:'Некорректный таргет',TYPE_CONFLICT:'Некорректный тип',VALUE_INVALID:'Некорректное значение',JOIN_MISSING:'Нет связанного объекта',FUTURE_FEATURE:'Признак получен после заявки',UNKNOWN_OVERDUE:'Неизвестен таргет из журнала',OVERLAPPING_INTERVALS:'Пересекающиеся периоды',MISSING_OBSERVATION:'Отсутствует ожидаемый срез'};
+   for(const item of report.issues||[]){const action={NULL:'заменено пропуском',EXCLUDE:'исключено',COLLAPSE:'повтор обработан',UNKNOWN:'таргет неизвестен'}[item.action]||item.action;details.append(el('p',(titles[item.source]||item.source)+' · строка '+(item.row??'не передана')+' · '+(item.field||'ключ')+': '+(labels[item.reason]||item.reason)+' — '+action));}if(report.issue_count>(report.issues||[]).length)details.append(el('p','Показаны первые '+report.issues.length+' записей. Полный журнал — в CSV.'));n.append(details);
+  }
+  for(const [file,title] of [['mart.csv','Витрина CSV'],['dpd_components.csv','Компоненты DPD'],['data_issues.csv','Журнал очистки CSV']]){const a=el('a',title);a.href='/api/preparation/builds/'+build.id+'/'+file;n.append(a);}
+  const technical=el('details');technical.append(el('summary','Методика и версии'));for(const [file,title] of [['report.json','Технический отчёт'],['catalog.json','Каталог для CLI']]){const link=el('a',title);link.href='/api/preparation/builds/'+build.id+'/'+file;technical.append(link);}n.append(technical);
   const publish=el('button','Передать в анализ и обновить мониторинги');publish.disabled=busy||!current;publish.onclick=()=>run(async()=>{const result=await api('/api/preparation/builds/'+build.id+'/publish',{method:'POST'});$('status').textContent='Данные переданы в анализ. Покрытие: '+result.coverage+'.';});n.append(publish);$('builds').append(n);
  }
+ await renderColumns(batch);
 }
 $('newBatch').onsubmit=e=>{e.preventDefault();run(async()=>{const b=await api('/api/preparation/batches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('batchName').value})});selected=b.id;$('status').textContent='Набор создан. Загрузите части.';});};
 $('batches').onchange=e=>{selected=e.target.value;refresh().catch(e=>$('status').textContent=e.message);};
 $('build').onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/build',{method:'POST'});$('status').textContent='Витрина собрана. Проверьте результат перед передачей в анализ.';});
 refresh().catch(e=>$('status').textContent=e.message);
+
+async function renderColumns(batch) {
+ const table=$('columns');table.replaceChildren();columnDraft=[];columnInitial=new Map();
+ $('saveColumns').disabled=busy||!batch||!Object.keys(batch.sources).length;
+ if(!batch){$('columnStatus').textContent='Создайте набор и загрузите файлы.';return;}
+ const profile=await api('/api/preparation/batches/'+batch.id+'/columns');
+ $('columnStatus').textContent=profile.version?'Настройки закреплены версией. Изменения требуют новой сборки.':'Типы предложены по данным. Проверьте смысл и единицы перед сохранением.';
+ const header=el('tr');for(const label of ['Источник / поле','Наличие','Роль','Тип','Название','Единицы','Анализ','Поиск'])header.append(el('th',label));table.append(header);
+ const unitTitles={'':'Авто',number:'Число',ratio:'Доля',RUB:'Рубли',date:'Дата',category:'Категория'};
+ for(const item of profile.columns){
+  const setting=Object.fromEntries(['source','field','dtype','role','analytical_enabled','discovery_enabled','title','unit'].map(k=>[k,item[k]??null]));columnDraft.push(setting);columnInitial.set(item.source+"/"+item.field,JSON.stringify(setting));
+  const row=el('tr'),name=el('td');name.append(el('strong',titles[item.source]+' · '+item.field),el('small',item.role?'Роль: '+item.role:item.logical_name));row.append(name,el('td',item.present?'Пропуски: '+item.missing_count+' / '+item.row_count:'Нет в снимке'));
+  const role=el('select');role.setAttribute('aria-label','Роль '+item.source+'.'+item.field);
+  const automatic=el('option','По имени / признак');automatic.value='';role.append(automatic);
+  for(const [key,spec] of Object.entries(profile.roles?.[item.source]||{})){const o=el('option',spec.title+' ('+key+')');o.value=key;role.append(o);}role.value=item.role||'';role.disabled=busy;
+  const roleCell=el('td');roleCell.append(role);row.append(roleCell);
+  const locked=busy||item.protected||item.role!==null;
+  const type=el('select');type.setAttribute('aria-label','Тип '+item.source+'.'+item.field);for(const value of ['TEXT','INTEGER','REAL','MONEY','DATE']){const o=el('option',value);o.value=value;type.append(o);}type.value=item.dtype;type.disabled=locked;type.onchange=()=>setting.dtype=type.value;
+  const title=el('input');title.value=item.title;title.maxLength=100;title.setAttribute('aria-label','Название '+item.source+'.'+item.field);title.disabled=locked;title.oninput=()=>setting.title=title.value;
+  const unit=el('select');unit.setAttribute('aria-label','Единицы '+item.source+'.'+item.field);for(const [value,label] of Object.entries(unitTitles)){const o=el('option',label);o.value=value;unit.append(o);}unit.value=item.unit||'';unit.disabled=locked;unit.onchange=()=>setting.unit=unit.value||null;
+  const enabled=el('input');enabled.type='checkbox';enabled.checked=item.analytical_enabled;enabled.disabled=locked;enabled.setAttribute('aria-label','В анализ '+item.source+'.'+item.field);
+  const discovery=el('input');discovery.type='checkbox';discovery.checked=item.discovery_enabled;discovery.disabled=locked||!enabled.checked;discovery.setAttribute('aria-label','В поиск '+item.source+'.'+item.field);
+  enabled.onchange=()=>{setting.analytical_enabled=enabled.checked;if(!enabled.checked){setting.discovery_enabled=false;discovery.checked=false;}discovery.disabled=locked||!enabled.checked;};discovery.onchange=()=>setting.discovery_enabled=discovery.checked;
+  role.onchange=()=>{setting.role=role.value||null;const spec=profile.roles?.[item.source]?.[role.value];
+   if(spec){setting.dtype=spec.dtype;type.value=spec.dtype;setting.unit=null;unit.value='';if(spec.protected){setting.analytical_enabled=false;enabled.checked=false;setting.discovery_enabled=false;discovery.checked=false;}}
+   const mapped=busy||item.protected||Boolean(spec);type.disabled=mapped;title.disabled=mapped;unit.disabled=mapped;enabled.disabled=mapped;discovery.disabled=mapped||!enabled.checked;
+  };
+  for(const control of [type,title,unit,enabled,discovery]){const cell=el('td');cell.append(control);row.append(cell);}table.append(row);
+ }
+}
+$('saveColumns').onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/columns',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({columns:columnDraft.filter(item=>JSON.stringify(item)!==columnInitial.get(item.source+"/"+item.field))})});$('status').textContent='Настройки сохранены новой версией. Соберите витрину, проверьте отчёт и передайте в анализ.';});

@@ -55,7 +55,7 @@ class Engine:
             _, spec = self.c.field(name)
             values = {row.get(name) for row in loans}
             known = [value for value in values if value is not None]
-            item = {"type": spec["type"]}
+            item = {"type": spec["type"], "present": spec.get("present", True)}
             if spec["type"] == "TEXT":
                 item["values"] = sorted(values, key=lambda value: (value is not None, str(value)))
             else:
@@ -94,6 +94,8 @@ class Engine:
             raise ValueError("Поле группировки повторяется")
         for item in [*plan.filters, *plan.groups, *plan.statistics]:
             _, spec = c.field(item.field)
+            if spec.get("present") is False:
+                raise ValueError("FIELD_ABSENT: поле отсутствует в этом снимке: " + item.field)
             if item.field not in c.dimensions():
                 raise ValueError("Поле не разрешено для анализа")
             if (
@@ -220,6 +222,11 @@ class Engine:
                 amount += original
                 count += 1
                 if family == "cumulative":
+                    if any(
+                        self._observation(loan, add_month(loan[origin_key], i)) is None
+                        for i in range(observed + 1)
+                    ):
+                        return {"value": None, "status": "MISSING_OBSERVATION", "sample": n}
                     hist = self.history[loan[c.col("loan_id")]]
                     bad = any(
                         r[c.col("days_past_due", "monthly")] >= spec["threshold"]
@@ -323,7 +330,10 @@ class Engine:
         all_dates = sorted(
             {month(r[c.col("origination_date")]) for r in selected}
             if plan.view in {"vintage", "segments"}
-            else {dt for history in self.history.values() for dt in history}
+            else ({dt for history in self.history.values() for dt in history} | {
+                month(item["observation_date"])
+                for item in self.repo.metadata().get("quality", {}).get("excluded_observations", [])
+            })
         )
         dates = [
             dt

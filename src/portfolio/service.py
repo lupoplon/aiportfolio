@@ -891,9 +891,18 @@ class Application:
             for item in self.repo.objects("monitor")
         ]
 
-    def upload(self, content):
+    def publish_preparation(self, build_id):
         with self.repo.lock:
-            metadata = self.repo.upload(content)
+            return self.upload(
+                self.preparation.publication_bundle(build_id),
+                replace=True, quality=self.preparation.publication_quality(build_id),
+                catalog=self.preparation.publication_catalog(build_id),
+            )
+
+    def upload(self, content, *, replace=False, quality=None, catalog=None):
+        with self.repo.lock:
+            metadata = self.repo.upload(content, replace=replace, quality=quality, catalog=catalog)
+            self.engine.c = self.repo.catalog
             self.recalculate()
             self.monitoring.drain()
             self.current_results.clear()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import csv
 import hashlib
 import io
@@ -11,10 +12,15 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
+from .cleaning import (
+    clean_auxiliary, clean_monthly, clean_overdue, clean_primary, complete_history_masks,
+    SourceRow, deduplicate, retain_linked_facts,
+)
+from .columns import ColumnSetting, ColumnSettings, bind_columns, catalog_for_columns, profile, source_roles
 from .config import Catalog
 from .data import Repository
 from .identity import digest
-from .overdue import END, START, apply_overdues
+from .overdue import END, START, apply_overdues, parse_dpd
 
 SOURCES = {
     "applications": "Анкеты",
@@ -26,10 +32,33 @@ SOURCES = {
 }
 CORE = ("applications", "loans", "monthly")
 REQUIRED_SOURCES = (*CORE, "overdue")
-ASSEMBLY_VERSION = 3
+ASSEMBLY_VERSION = 4
 
 
-def read_source(content, kind, catalog):
+def source_keys(kind, catalog):
+    role = kind if kind in CORE else "applications"
+    if kind == "overdue":
+        return [catalog.col("loan_id"), START]
+    return [catalog.col(k, role) for k in catalog.tables[role]["key"]]
+
+
+def validate_source_headers(headers, kind, catalog):
+    keys = source_keys(kind, catalog)
+    if kind == "overdue":
+        required = {*keys, catalog.col("customer_id"), END}
+        if not required <= set(headers):
+            raise ValueError("FIELD_ABSENT: нужны колонки просрочек " + ", ".join(sorted(required)))
+    if kind in {"applications", "monthly"}:
+        required = {spec["name"] for role, spec in catalog.tables[kind]["fields"].items()
+                    if spec["required"] and role != "days_past_due"}
+        if not required <= set(headers):
+            raise ValueError("FIELD_ABSENT: отсутствуют системные колонки " + kind)
+    if not set(keys) <= set(headers):
+        raise ValueError("FIELD_ABSENT: нужны ключи " + ", ".join(keys))
+    return keys
+
+
+def read_source(content, kind, catalog, *, strict_headers=True):
     if kind not in SOURCES:
         raise ValueError("Неизвестный источник")
     if len(content) > catalog.data["limits"]["max_upload_bytes"]:
@@ -49,29 +78,14 @@ def read_source(content, kind, catalog):
         raise ValueError("Не удалось прочитать заголовки CSV") from exc
     if not headers or len(set(headers)) != len(headers) or any(not h.strip() for h in headers):
         raise ValueError("Пустые или повторяющиеся заголовки")
-    role = kind if kind in CORE else "applications"
-    keys = [catalog.col(k, role) for k in catalog.tables[role]["key"]]
-    if kind == "overdue":
-        keys = [catalog.col("loan_id"), START]
-        required = {*keys, catalog.col("customer_id"), END}
-        if not required <= set(headers):
-            raise ValueError("FIELD_ABSENT: нужны колонки просрочек " + ", ".join(sorted(required)))
-    if kind == "monthly" and catalog.col("days_past_due", "monthly") in headers:
-        raise ValueError(
-            "DERIVED_FIELD_NOT_ALLOWED: уберите DPD из срезов; загрузите отдельный файл просрочек"
-        )
-    if not set(keys) <= set(headers):
-        raise ValueError("FIELD_ABSENT: нужны ключи " + ", ".join(keys))
+    keys = (validate_source_headers(headers, kind, catalog)
+            if strict_headers else source_keys(kind, catalog))
     rows = []
     try:
         for row in reader:
             if None in row or any(v is None for v in row.values()):
                 raise ValueError("Число значений не соответствует заголовкам")
-            row = {k: v.strip() or None for k, v in row.items()}
-            if any(row[k] is None for k in keys) or (
-                kind == "overdue" and row[catalog.col("customer_id")] is None
-            ):
-                raise ValueError("VALUE_MISSING: пустой бизнес-ключ")
+            row = SourceRow({k: v.strip() or None for k, v in row.items()}, line=reader.line_num)
             rows.append(row)
             if len(rows) > catalog.data["limits"]["max_source_rows"]:
                 raise ValueError("Слишком много строк")
@@ -88,12 +102,22 @@ def encode_csv(rows, headers):
     return out.getvalue().encode("utf-8")
 
 
-def unique(rows, keys, kind):
+def unique(rows, keys, kind, dpd_key=None):
     indexed, count = {}, 0
     for row in rows:
         key = tuple(row[k] for k in keys)
         if key in indexed:
-            if indexed[key] != row:
+            if indexed[key] != row and dpd_key is not None:
+                previous = parse_dpd(indexed[key].get(dpd_key))
+                current = parse_dpd(row.get(dpd_key))
+                if previous != current:
+                    if (previous if previous is not None else -1) > (
+                        current if current is not None else -1
+                    ):
+                        row = indexed[key]
+                else:
+                    raise ValueError("DUPLICATE_CONFLICT: равный DPD с разными значениями")
+            elif indexed[key] != row:
                 raise ValueError(
                     f"DUPLICATE_CONFLICT: {kind}; исправьте строки с одинаковым ключом"
                 )
@@ -108,6 +132,8 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
         raise ValueError("FIELD_ABSENT: не загружены " + ", ".join(sorted(missing)))
     report = {
         "status": "READY",
+        "issues": [],
+        "quality": {"status": "COMPLETE", "excluded_observations": []},
         "duplicates": {},
         "joins": {},
         "sources": {},
@@ -117,14 +143,40 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
     }
     tables = {}
     for kind, content in sorted(sources.items()):
-        headers, rows, keys = read_source(content, kind, catalog)
-        tables[kind], report["duplicates"][kind] = unique(rows, keys, kind)
+        headers, rows, keys = read_source(content, kind, catalog, strict_headers=False)
+        headers, rows = bind_columns(headers, rows, kind, catalog)
+        validate_source_headers(headers, kind, catalog)
+        if kind == "monthly":
+            coverage_dates = []
+            for row in rows:
+                try:
+                    at = date.fromisoformat(row[catalog.col("snapshot_date", "monthly")])
+                    if at.day == calendar.monthrange(at.year, at.month)[1]:
+                        coverage_dates.append(at.isoformat())
+                except (ValueError, TypeError):
+                    pass
+            if coverage_dates:
+                report["quality"]["expected_coverage"] = max(coverage_dates)
+        for row in rows:
+            if kind in CORE:
+                for spec in catalog.tables[kind]["fields"].values():
+                    if spec.get("source") == kind:
+                        row[spec["name"]] = row.get(spec["source_field"])
+        tables[kind], report["duplicates"][kind] = deduplicate(
+            rows, keys, kind, report["issues"], report["quality"],
+            catalog.col("days_past_due", "monthly") if kind == "monthly" else None,
+        )
         report["sources"][kind] = {
+            "input_rows": len(rows),
             "rows": len(tables[kind]),
             "columns": headers,
             "sha256": hashlib.sha256(content).hexdigest(),
         }
         report["nulls"][kind] = {h: sum(r[h] is None for r in tables[kind]) for h in headers}
+    tables["applications"] = clean_primary(
+        tables["applications"], catalog, "applications", report["issues"], report["quality"]
+    )
+    retain_linked_facts(tables, catalog, report["issues"], report["quality"])
     for row in tables["applications"]:
         absent = [
             spec["name"]
@@ -140,7 +192,10 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
     apps = {r[app_key]: r for r in tables["applications"]}
     extras = {k: {} for k in apps}
     for kind in ("features", "bki"):
-        rows = tables.get(kind, [])
+        rows = clean_auxiliary(
+            tables.get(kind, []), apps, catalog, kind, report["issues"]
+        )
+        tables[kind] = rows
         matched = set()
         report["unregistered_features"].extend(
             kind + "__" + name
@@ -161,6 +216,9 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
                     continue
                 namespaced = kind + "__" + name
                 extras[key][namespaced] = value
+                for spec in catalog.tables["applications"]["fields"].values():
+                    if spec.get("source") == kind and spec.get("source_field") == name:
+                        apps[key][spec["name"]] = value
                 report["unregistered_features"].append(namespaced)
                 # Only general, registered optional attributes may enrich applications.
                 optional = {
@@ -177,7 +235,10 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
         report["joins"][kind] = {
             "matched_applications": len(matched),
             "unmatched_applications": len(apps) - len(matched),
-            "orphan_rows": 0,
+            "orphan_rows": sum(
+                item["source"] == kind and item["reason"] == "JOIN_MISSING"
+                for item in report["issues"]
+            ),
             "as_of_missing": sum(not r.get("as_of") for r in rows),
         }
         if kind not in sources:
@@ -200,12 +261,24 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
                     row[field["name"]] = app.get(source)
         extended = dict(row)
         additions = {"application__" + k: v for k, v in app.items()} | extras[app[app_key]]
-        if set(extended) & set(additions):
+        collisions = set(extended) & set(additions)
+        registered = {v["name"] for v in catalog.tables["loans"]["fields"].values()
+                      if v.get("source") in {"features", "bki"}}
+        if collisions - registered:
             raise ValueError(
                 "FIELD_COLLISION: имена исходных полей совпали с именами колонок витрины"
             )
         extended.update(additions)
         mart.append(extended)
+    tables["loans"] = clean_primary(
+        tables["loans"], catalog, "loans", report["issues"], report["quality"]
+    )
+    retain_linked_facts(tables, catalog, report["issues"], report["quality"])
+    mart_by_id = {row[catalog.col("loan_id")]: row for row in mart}
+    mart = [mart_by_id[row[catalog.col("loan_id")]] | row for row in tables["loans"]]
+    tables["monthly"] = clean_monthly(
+        tables["monthly"], tables["loans"], catalog, report["issues"], report["quality"]
+    )
     for kind in CORE:
         for row in tables[kind]:
             absent = [
@@ -217,10 +290,14 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
             ]
             if absent:
                 raise ValueError("FIELD_ABSENT: " + kind + ": " + ", ".join(absent))
+    clean_overdue(tables, catalog, report["issues"], report["quality"])
+    complete_history_masks(tables, catalog, report["issues"], report["quality"])
     report["overdue"] = apply_overdues(
         tables["loans"], tables["monthly"], tables["overdue"], catalog
     )
-    report["unregistered_features"] = sorted(set(report["unregistered_features"]))
+    report["unregistered_features"] = sorted(
+        set(report["unregistered_features"]) - set(catalog.dimensions())
+    )
     # The established importer is the sole authority for types, relations and history.
     out = io.BytesIO()
     exports = {}
@@ -245,14 +322,39 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
         raise ValueError("Собранный архив превышает лимит загрузки")
     validator = Repository(":memory:", catalog)
     try:
-        metadata = validator.upload(bundle)
+        metadata = validator.upload(bundle, quality=report["quality"])
         report["coverage"], report["counts"] = metadata["coverage"], metadata["counts"]
     finally:
         validator.db.close()
+    for source, source_info in report["sources"].items():
+        source_info["retained_rows"] = len(tables[source])
+    components = report["overdue"]["components"]
+    issues = report["issues"]
+    artifacts = {
+        "catalog.json": json.dumps(catalog.data, ensure_ascii=False, indent=2).encode(),
+        "dpd_components.csv": encode_csv(components, [
+            "loan_id", "observation_date", "dpd_monthly", "dpd_overdue", "dpd_final", "source",
+        ]),
+        "data_issues.csv": encode_csv([
+            item | {"business_key": json.dumps(item["business_key"], ensure_ascii=False)}
+            for item in issues
+        ], ["source", "row", "business_key", "field", "reason", "action", "policy_version"]),
+    }
+    report["overdue"]["component_count"] = len(components)
+    report["overdue"]["components"] = components[:100]
+    report["issue_count"] = len(issues)
+    report["issues"] = issues[:100]
+    report["issue_summary"] = {}
+    for item in issues:
+        key = item["reason"]
+        report["issue_summary"][key] = report["issue_summary"].get(key, 0) + 1
+    report["outputs"] = ["mart.csv", *artifacts, "report.json"]
+    artifacts["report.json"] = json.dumps(report, ensure_ascii=False, indent=2).encode()
     headers = sorted({h for r in mart for h in r} | set(report["unregistered_features"]))
     return {
         "bundle": bundle,
         "tables": exports,
+        "artifacts": artifacts,
         "mart": encode_csv(mart, headers),
         "report": report,
     }
@@ -263,6 +365,10 @@ class Preparation:
         self.repo = repo
         with repo.lock:
             repo.db.executescript("""
+                CREATE TABLE IF NOT EXISTS prep_column_versions(id TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS prep_column_slots(batch_id TEXT PRIMARY KEY, version_id TEXT);
+                CREATE TABLE IF NOT EXISTS prep_outputs(build_id TEXT, name TEXT, content BLOB,
+                    PRIMARY KEY(build_id,name));
                 CREATE TABLE IF NOT EXISTS prep_batches(id TEXT PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS prep_sources(id TEXT PRIMARY KEY, kind TEXT, content BLOB, value TEXT);
                 CREATE TABLE IF NOT EXISTS prep_slots(batch_id TEXT, kind TEXT, source_id TEXT,
@@ -272,7 +378,7 @@ class Preparation:
                 CREATE TABLE IF NOT EXISTS prep_builds(id TEXT PRIMARY KEY, batch_id TEXT, value TEXT,
                     bundle BLOB, mart BLOB);
             """)
-            for table in ("prep_sources", "prep_builds"):
+            for table in ("prep_sources", "prep_builds", "prep_outputs", "prep_column_versions"):
                 for action in ("UPDATE", "DELETE"):
                     repo.db.execute(
                         f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action} "
@@ -311,7 +417,14 @@ class Preparation:
                     (bid,),
                 )
             ]
-            return dict(row) | {"sources": sources, "builds": builds}
+            selected = self.repo.db.execute(
+                "SELECT version_id FROM prep_column_slots WHERE batch_id=?", (bid,),
+            ).fetchone()
+            version = selected[0] if selected else (
+                digest(self.repo.catalog.data["column_settings"])
+                if self.repo.catalog.data.get("column_settings") else None
+            )
+            return dict(row) | {"sources": sources, "builds": builds, "column_version": version}
 
     def batches(self):
         with self.repo.lock:
@@ -323,7 +436,7 @@ class Preparation:
     def stage(self, bid, kind, content):
         with self.repo.lock:
             self.batch(bid)
-            headers, rows, _ = read_source(content, kind, self.repo.catalog)
+            headers, rows, _ = read_source(content, kind, self.repo.catalog, strict_headers=False)
             sid = digest({"kind": kind, "sha256": hashlib.sha256(content).hexdigest()})
             value = {"id": sid, "kind": kind, "columns": headers, "rows": len(rows)}
             self.repo.db.execute(
@@ -345,6 +458,62 @@ class Preparation:
             self.repo.db.commit()
             return self.batch(bid)
 
+    def columns(self, bid):
+        with self.repo.lock:
+            self.batch(bid)
+            selected = self.repo.db.execute(
+                "SELECT v.id,v.value FROM prep_column_versions v JOIN prep_column_slots s "
+                "ON s.version_id=v.id WHERE s.batch_id=?", (bid,),
+            ).fetchone()
+            settings = json.loads(selected["value"]) if selected else self.repo.catalog.data.get("column_settings", [])
+            sources = {}
+            for source in self.repo.db.execute(
+                "SELECT s.kind,s.content FROM prep_slots p JOIN prep_sources s ON s.id=p.source_id "
+                "WHERE p.batch_id=?", (bid,),
+            ):
+                headers, rows, _ = read_source(source["content"], source["kind"], self.repo.catalog, strict_headers=False)
+                sources[source["kind"]] = (headers, rows)
+            roles = {source: {role: {
+                "dtype": spec["type"], "title": spec["title"],
+                "protected": role == "as_of" or bool(spec["required"] and role not in self.repo.catalog.data["dimensions"]),
+            } for role, spec in source_roles(source, self.repo.catalog).items()} for source in SOURCES}
+            return {"version": selected["id"] if selected else digest(settings) if settings else None,
+                    "columns": profile(sources, self.repo.catalog, settings), "roles": roles}
+
+    def configure_columns(self, bid, request):
+        request = ColumnSettings.model_validate(request)
+        with self.repo.lock:
+            current = self.columns(bid)
+            available = {(c["source"], c["field"]): c for c in current["columns"]}
+            seen = set()
+            for setting in request.columns:
+                key = (setting.source, setting.field)
+                if key not in available or key in seen:
+                    raise ValueError("Неизвестная или повторная колонка")
+                seen.add(key)
+                item = available[key]
+                role = setting.role or item["role"]
+                expected = source_roles(setting.source, self.repo.catalog).get(role) if role else None
+                if role and expected is None:
+                    raise ValueError("Неизвестная роль источника: " + role)
+                if expected is not None and (role == "as_of" or (
+                    expected["required"] and role not in self.repo.catalog.data["dimensions"]
+                )) and (setting.analytical_enabled or setting.discovery_enabled):
+                    raise ValueError("Системный ключ нельзя включать в анализ или поиск")
+                if expected is not None and setting.dtype != expected["type"]:
+                    raise ValueError("Тип системного поля задаётся зарегистрированной ролью")
+                item.update(setting.model_dump())
+            catalog_for_columns(self.repo.catalog, list(available.values()))
+            value = [ColumnSetting.model_validate({
+                k: v for k, v in c.items() if k in ColumnSetting.model_fields
+            }).model_dump() for c in available.values()]
+            version = digest(value)
+            self.repo.db.execute("INSERT OR IGNORE INTO prep_column_versions VALUES(?,?)",
+                                 (version, json.dumps(value, ensure_ascii=False)))
+            self.repo.db.execute("INSERT OR REPLACE INTO prep_column_slots VALUES(?,?)", (bid, version))
+            self.repo.db.commit()
+            return self.columns(bid)
+
     def build(self, bid):
         with self.repo.lock:
             self.batch(bid)
@@ -354,8 +523,15 @@ class Preparation:
             ).fetchall()
             sources = {r["kind"]: r["content"] for r in slots}
             refs = {r["kind"]: r["id"] for r in slots}
+            base_catalog = self.repo.catalog
+            configured = self.columns(bid)
+            catalog = (
+                catalog_for_columns(base_catalog, configured["columns"])
+                if configured["version"] or base_catalog.data.get("column_settings")
+                else base_catalog
+            )
             build_id = digest(
-                {"protocol": ASSEMBLY_VERSION, "sources": refs, "catalog": self.repo.catalog.data}
+                {"protocol": ASSEMBLY_VERSION, "sources": refs, "catalog": catalog.data}
             )
             old = self.repo.db.execute(
                 "SELECT value FROM prep_builds WHERE id=?", (build_id,)
@@ -366,11 +542,20 @@ class Preparation:
                 )
                 self.repo.db.commit()
                 return json.loads(old[0])
-            result = assemble(sources, self.repo.catalog)
+            result = assemble(sources, catalog)
+            result["report"]["base_catalog_hash"] = digest(base_catalog.data)
+            result["report"]["column_config_version"] = configured["version"]
+            result["artifacts"]["report.json"] = json.dumps(
+                result["report"], ensure_ascii=False, indent=2
+            ).encode()
             value = {"id": build_id, "sources": refs, "report": result["report"]}
             self.repo.db.execute(
                 "INSERT INTO prep_builds VALUES(?,?,?,?,?)",
                 (build_id, bid, json.dumps(value), result["bundle"], result["mart"]),
+            )
+            self.repo.db.executemany(
+                "INSERT INTO prep_outputs VALUES(?,?,?)",
+                [(build_id, name, content) for name, content in result["artifacts"].items()],
             )
             self.repo.db.execute(
                 "INSERT OR IGNORE INTO prep_batch_builds VALUES(?,?)", (bid, build_id)
@@ -379,6 +564,15 @@ class Preparation:
             return value
 
     def output(self, build_id, field):
+        if field in {"dpd_components.csv", "data_issues.csv", "report.json", "catalog.json"}:
+            with self.repo.lock:
+                row = self.repo.db.execute(
+                    "SELECT content FROM prep_outputs WHERE build_id=? AND name=?",
+                    (build_id, field),
+                ).fetchone()
+                if row is None:
+                    raise ValueError("Результат сборки не найден")
+                return row[0]
         if field not in {"bundle", "mart"}:
             raise ValueError("Неизвестный результат сборки")
         with self.repo.lock:
@@ -392,6 +586,25 @@ class Preparation:
     def bundle(self, build_id):
         return self.output(build_id, "bundle")
 
+    def publication_quality(self, build_id):
+        with self.repo.lock:
+            row = self.repo.db.execute(
+                "SELECT value FROM prep_builds WHERE id=?", (build_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Сборка не найдена")
+            value = json.loads(row[0])
+            return value["report"].get("quality", {"status": "COMPLETE"}) | {
+                "build_id": build_id, "source_refs": value["sources"],
+            }
+
+    def publication_catalog(self, build_id):
+        with self.repo.lock:
+            row = self.repo.db.execute("SELECT value FROM prep_builds WHERE id=?", (build_id,)).fetchone()
+            if row is None:
+                raise ValueError("Сборка не найдена")
+            return Catalog(data=json.loads(row[0])["report"]["catalog"])
+
     def publication_bundle(self, build_id):
         with self.repo.lock:
             row = self.repo.db.execute(
@@ -400,7 +613,10 @@ class Preparation:
             if row is None:
                 raise ValueError("Сборка не найдена")
             catalog = json.loads(row[0])["report"].get("catalog")
-            if catalog is None or digest(catalog) != digest(self.repo.catalog.data):
+            report = json.loads(row[0])["report"]
+            if catalog is None or digest(self.repo.catalog.data) not in {
+                digest(catalog), report.get("base_catalog_hash"),
+            }:
                 raise ValueError("Каталог изменился после сборки; соберите витрину заново")
             return self.bundle(build_id)
 
@@ -420,7 +636,7 @@ def main():
     except ValueError as exc:
         parser.exit(2, str(exc) + "\n")
     args.output.mkdir(parents=True, exist_ok=True)
-    outputs = result["tables"] | {
+    outputs = result["tables"] | result["artifacts"] | {
         "mart.csv": result["mart"],
         "report.json": json.dumps(result["report"], ensure_ascii=False, indent=2).encode(),
     }

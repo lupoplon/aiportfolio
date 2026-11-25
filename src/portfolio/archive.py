@@ -126,6 +126,11 @@ class Archive:
             metric_versions=versions,
             provenance={"plan": plan, "snapshot_id": sid, "metric_versions": versions},
         )
+        quality = self.snapshot(sid)["metadata"].get("quality")
+        if quality is not None:
+            envelope["quality"] = quality
+            if quality.get("status") == "PARTIAL":
+                envelope["warnings"] = [*envelope.get("warnings", []), "CLEANED_POPULATION_PARTIAL"]
         aid = digest(envelope)
         envelope["analysis_id"] = aid
         encoded = canonical(envelope)

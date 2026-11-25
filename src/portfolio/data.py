@@ -33,6 +33,30 @@ class Repository:
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("CREATE TABLE IF NOT EXISTS workspace_catalog(id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+        published = self.db.execute("SELECT value FROM workspace_catalog WHERE id=1").fetchone()
+        if published:
+            self.catalog = Catalog(data=json.loads(published[0]))
+        catalog = self.catalog
+        self._ensure_fact_schema(catalog)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS definitions(
+                kind TEXT NOT NULL,name TEXT NOT NULL,version INTEGER NOT NULL,
+                value TEXT NOT NULL,PRIMARY KEY(kind,name));
+        """)
+        for column in ["created_at", "updated_at"]:
+            if column not in {r[1] for r in self.db.execute("PRAGMA table_info(definitions)")}:
+                self.db.execute(f"ALTER TABLE definitions ADD COLUMN {column} TEXT")
+        self.db.commit()
+        from .archive import Archive
+
+        self.archive = Archive(self)
+        if self.metadata().get("coverage") and not self.metadata().get("snapshot_id"):
+            self.archive.capture(self.metadata())
+            self.db.commit()
+
+    def _ensure_fact_schema(self, catalog):
         for role, table in catalog.tables.items():
             cols = []
             for field in table["fields"].values():
@@ -71,22 +95,6 @@ class Repository:
                 self.db.execute(
                     f"ALTER TABLE {quote(table['name'])} ADD COLUMN {quote(field['name'])} {sqltype}"
                 )
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS definitions(
-                kind TEXT NOT NULL,name TEXT NOT NULL,version INTEGER NOT NULL,
-                value TEXT NOT NULL,PRIMARY KEY(kind,name));
-        """)
-        for column in ["created_at", "updated_at"]:
-            if column not in {r[1] for r in self.db.execute("PRAGMA table_info(definitions)")}:
-                self.db.execute(f"ALTER TABLE definitions ADD COLUMN {column} TEXT")
-        self.db.commit()
-        from .archive import Archive
-
-        self.archive = Archive(self)
-        if self.metadata().get("coverage") and not self.metadata().get("snapshot_id"):
-            self.archive.capture(self.metadata())
-            self.db.commit()
 
     def records(self, role: str) -> list[dict]:
         return [
@@ -131,14 +139,15 @@ class Repository:
         self.db.execute("DELETE FROM definitions WHERE kind=? AND name=?", (kind, name))
         self.db.commit()
 
-    def read_bundle(self, content: bytes) -> dict[str, list[dict]]:
-        limits = self.catalog.data["limits"]
+    def read_bundle(self, content: bytes, *, catalog=None) -> dict[str, list[dict]]:
+        c = catalog or self.catalog
+        limits = c.data["limits"]
         if len(content) > limits["max_upload_bytes"]:
             raise ValueError("Слишком большой архив")
         result = {}
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             names = archive.namelist()
-            expected = {self.catalog.table(role) + ".csv": role for role in self.catalog.tables}
+            expected = {c.table(role) + ".csv": role for role in c.tables}
             if len(names) != len(set(names)) or set(names) - set(expected):
                 raise ValueError("ZIP содержит неизвестные файлы или повторяющиеся имена")
             if (
@@ -149,7 +158,7 @@ class Repository:
             for name in names:
                 role = expected[name]
                 reader = csv.DictReader(io.StringIO(archive.read(name).decode("utf-8-sig")))
-                spec = self.catalog.tables[role]["fields"]
+                spec = c.tables[role]["fields"]
                 allowed = {v["name"] for v in spec.values()}
                 required = {v["name"] for v in spec.values() if v["required"]}
                 headers = reader.fieldnames or []
@@ -165,9 +174,9 @@ class Repository:
                         raise ValueError("Слишком много строк")
                     if None in row:
                         raise ValueError("Число значений в строке не соответствует заголовку")
-                    typed = self._typed(role, row)
+                    typed = self._typed(role, row, catalog=c)
                     key = tuple(
-                        typed[self.catalog.col(k, role)] for k in self.catalog.tables[role]["key"]
+                        typed[c.col(k, role)] for k in c.tables[role]["key"]
                     )
                     if key in seen:
                         raise ValueError(f"Повтор ключа в {name}: {key}")
@@ -176,9 +185,10 @@ class Repository:
                 result[role] = rows
         return result
 
-    def _typed(self, role: str, row: dict) -> dict:
+    def _typed(self, role: str, row: dict, *, catalog=None) -> dict:
         result = {}
-        for field, spec in self.catalog.tables[role]["fields"].items():
+        c = catalog or self.catalog
+        for spec in c.tables[role]["fields"].values():
             name, kind = spec["name"], spec["type"]
             raw = row.get(name)
             value = None if raw is None or not str(raw).strip() else str(raw).strip()
@@ -213,13 +223,30 @@ class Repository:
             result[name] = value
         return result
 
-    def upload(self, content: bytes) -> dict:
+    def upload(
+        self, content: bytes, *, quality: dict | None = None, replace: bool = False,
+        catalog: Catalog | None = None
+    ) -> dict:
         """Patch by business keys; validate complete merged history before commit."""
-        bundle = self.read_bundle(content)
+        desired = catalog or self.catalog
+        if catalog is not None and not replace:
+            raise ValueError("Изменение каталога требует публикации полного снимка")
+        bundle = self.read_bundle(content, catalog=desired)
+        if replace and set(bundle) != set(desired.tables):
+            raise ValueError("Для замены снимка нужны все основные таблицы")
         with self.lock:
             before = self.metadata()
+            original_catalog = self.catalog
             try:
                 self.db.execute("BEGIN")
+                if desired.tables != original_catalog.tables:
+                    for table in reversed(list(original_catalog.tables.values())):
+                        self.db.execute("DROP TABLE " + quote(table["name"]))
+                    self._ensure_fact_schema(desired)
+                self.catalog = desired
+                if replace:
+                    for role in reversed(list(self.catalog.tables)):
+                        self.db.execute("DELETE FROM " + quote(self.catalog.table(role)))
                 for role, rows in bundle.items():
                     names = [v["name"] for v in self.catalog.tables[role]["fields"].values()]
                     sql = (
@@ -227,9 +254,11 @@ class Repository:
                         f"({','.join(map(quote, names))}) VALUES({','.join('?' for _ in names)})"
                     )
                     self.db.executemany(sql, [tuple(row[n] for n in names) for row in rows])
-                self._validate_history()
+                self._validate_history(quality)
                 snapshots = self.records("monthly")
-                coverage = max(r[self.catalog.col("snapshot_date", "monthly")] for r in snapshots)
+                coverage = (quality or {}).get("expected_coverage") or max(
+                    r[self.catalog.col("snapshot_date", "monthly")] for r in snapshots
+                )
                 digest = hashlib.sha256(
                     json.dumps(
                         {
@@ -241,6 +270,10 @@ class Repository:
                         sort_keys=True,
                     ).encode()
                 ).hexdigest()
+                if quality is not None:
+                    digest = hashlib.sha256(
+                        json.dumps({"facts": digest, "quality": quality}, sort_keys=True).encode()
+                    ).hexdigest()
                 revision = before.get("revision", 0) + (digest != before.get("digest"))
                 meta = {
                     "coverage": coverage,
@@ -249,19 +282,31 @@ class Repository:
                     "mapping": self.catalog.data["version"],
                     "counts": {r: len(self.records(r)) for r in self.catalog.tables},
                 }
+                if quality is not None:
+                    meta["quality"] = quality
+                else:
+                    self.db.execute("DELETE FROM meta WHERE key='quality'")
                 for key, value in meta.items():
                     self.db.execute(
                         "INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps(value))
                     )
+                if catalog is not None:
+                    self.db.execute("INSERT OR REPLACE INTO workspace_catalog VALUES(1,?)",
+                                    (json.dumps(desired.data, ensure_ascii=False),))
                 meta["snapshot_id"] = self.archive.capture(meta)
                 self.db.commit()
                 return meta
             except Exception:
                 self.db.rollback()
+                self.catalog = original_catalog
                 raise
 
-    def _validate_history(self):
+    def _validate_history(self, quality=None):
         c = self.catalog
+        excluded = {
+            (item["loan_id"], month(item["observation_date"]))
+            for item in (quality or {}).get("excluded_observations", [])
+        }
         apps = {r[c.col("application_id", "applications")]: r for r in self.records("applications")}
         loans = {r[c.col("loan_id")]: r for r in self.records("loans")}
         observations = {}
@@ -290,9 +335,9 @@ class Repository:
             ):
                 raise ValueError("Клиент среза и выдачи различается")
             observations.setdefault(key, []).append(row)
-        if not loans or not observations:
+        if not loans or (not observations and not (quality or {}).get("expected_coverage")):
             raise ValueError("Нужны выдачи и месячные срезы")
-        coverage = max(
+        coverage = (quality or {}).get("expected_coverage") or max(
             r[c.col("snapshot_date", "monthly")] for rows in observations.values() for r in rows
         )
         issued_app_ids = set()
@@ -317,20 +362,25 @@ class Repository:
             rows = sorted(
                 observations.get(key, []), key=lambda r: r[c.col("snapshot_date", "monthly")]
             )
-            if not rows:
+            if not rows and not any(k == key for k, _ in excluded):
                 raise ValueError("У кредита нет истории")
             expected, closed = month(origin), False
             for row in rows:
                 at = row[c.col("snapshot_date", "monthly")]
+                while expected < month(at) and (key, expected) in excluded:
+                    expected = add_month(expected, 1)
                 if closed or month(at) != expected:
                     raise ValueError("Неполная история или срез после закрытия")
                 closed = row[c.col("status", "monthly")] == c.data["closed_status"]
                 expected = add_month(at, 1)
+            while not closed and expected <= month(coverage) and (key, expected) in excluded:
+                expected = add_month(expected, 1)
             if not closed and expected <= month(coverage):
                 raise ValueError("Нет ожидаемого среза активного кредита")
         for app_id, app in apps.items():
             decision = app[c.col("decision", "applications")]
             if decision not in {0, 1, 2}:
                 raise ValueError("DECISION должен быть 0, 1 или 2")
-            if decision == 2 and app_id not in issued_app_ids:
+            if (decision == 2 and app_id not in issued_app_ids
+                    and app_id not in (quality or {}).get("unlinked_applications", [])):
                 raise ValueError("Заявка DECISION=2 не имеет выдачи")

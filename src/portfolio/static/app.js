@@ -577,7 +577,10 @@ function renderAnalysis() {
     (c) => !["date", "category"].includes(c.unit),
   );
   $("warnings").replaceChildren(
-    ...(analysis.warnings || []).map((w) => node("p", w)),
+    ...(analysis.warnings || []).map((w) => node("p",
+      w === "CLEANED_POPULATION_PARTIAL"
+        ? "Расчёт по очищенной базе: часть основных данных исключена или неизвестна. Улучшение риска не подтверждено."
+        : w)),
   );
   const savedChartKey = "portfolio_chart:" + session.id + ":" + plan.view;
   if (chartMetricsKey !== savedChartKey || chartMetrics === null) {

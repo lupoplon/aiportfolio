@@ -120,25 +120,29 @@ def ratio_interval(values, seed=42, resamples=199):
     }
 
 
+def validate_discovery_features(engine, request):
+    approved = {"channel", "score", "product", "new_repeat", "region",
+                "original_term_months", "partner_id", "policy_version"}
+    for role in request.features:
+        spec = engine.c.tables["loans"]["fields"].get(role)
+        if spec is None or (role not in approved and not spec.get("source")):
+            raise ValueError("Недопустимый или отсутствующий признак: " + role)
+        if spec.get("present") is False:
+            raise ValueError("FIELD_ABSENT: поле отсутствует в снимке: " + role)
+        if not spec.get("discovery_enabled", role in approved):
+            raise ValueError("DISCOVERY_DISABLED: признак не включён в поиск: " + role)
+        if spec["name"] not in engine.c.dimensions():
+            raise ValueError("Признак не зарегистрирован для анализа: " + role)
+
+
 def predicates(engine, rows, request):
     if len(set(request.features)) != len(request.features):
         raise ValueError("Повтор признака")
     if request.score_edges != sorted(set(request.score_edges)):
         raise ValueError("Границы score должны строго возрастать")
-    allowed = {
-        "channel",
-        "score",
-        "product",
-        "new_repeat",
-        "region",
-        "original_term_months",
-        "partner_id",
-        "policy_version",
-    }
+    validate_discovery_features(engine, request)
     choices = []
     for role in request.features:
-        if role not in allowed or role not in engine.c.tables["loans"]["fields"]:
-            raise ValueError("Недопустимый или отсутствующий признак: " + role)
         field = engine.c.col(role)
         if field not in engine.c.dimensions():
             raise ValueError("Признак не зарегистрирован")
@@ -172,6 +176,7 @@ def predicates(engine, rows, request):
 
 
 def discover(engine, plan, request):
+    validate_discovery_features(engine, request)
     mid, spec = metric_ref(engine, plan, request.metric)
     rows, source_exclusions = population(engine, plan, spec)
     universe = predicates(engine, rows, request) if rows else []

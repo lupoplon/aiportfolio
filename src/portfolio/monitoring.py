@@ -160,42 +160,49 @@ class Monitoring:
                     and spec["version"] == monitor["metric_version"]
                     and digest(spec) == monitor["metric_definition_hash"]
                 ):
-                    rows, excluded = population(engine, plan, spec)
-                    e = engine.measure(rows, spec, engine.coverage, plan)
-                    reason = "INSUFFICIENT_SAMPLE_OR_MATURITY"
-                    # Missing observations must not disappear and leave a misleading mature value.
-                    if (
-                        e["status"] == "AVAILABLE"
-                        and e["sample"] >= monitor["min_n"]
-                        and not excluded.get("MISSING_OBSERVATION")
-                    ):
-                        if monitor["rule_type"] == "threshold":
-                            breached = e["value"] > monitor["threshold"]
-                        else:
-                            from .mvp_contracts import TrendRequest
-                            from .operators import trend
+                    try:
+                        rows, excluded = population(engine, plan, spec)
+                        e = engine.measure(rows, spec, engine.coverage, plan)
+                        quality_ok = snapshot["metadata"].get("quality", {}).get("status") != "PARTIAL"
+                        reason = "INSUFFICIENT_SAMPLE_OR_MATURITY" if quality_ok else "DATA_QUALITY_CHANGED"
+                        # Missing observations must not disappear and leave a misleading mature value.
+                        if (
+                            e["status"] == "AVAILABLE"
+                            and e["sample"] >= monitor["min_n"]
+                            and not excluded.get("MISSING_OBSERVATION")
+                            and quality_ok
+                        ):
+                            if monitor["rule_type"] == "threshold":
+                                breached = e["value"] > monitor["threshold"]
+                            else:
+                                from .mvp_contracts import TrendRequest
+                                from .operators import trend
 
-                            result = trend(
-                                engine,
-                                plan,
-                                TrendRequest(
-                                    kind="consecutive_deterioration",
-                                    metric=metric,
-                                    min_n=monitor["min_n"],
-                                    min_delta=monitor["min_delta"],
-                                ),
-                            )
-                            breached = any(
-                                r["is_consecutive_deterioration"] for r in result["rows"]
-                            )
-                            if not result["rows"] or all(
-                                r["status"] == "INSUFFICIENT_DATA" for r in result["rows"]
-                            ):
-                                reason = "INSUFFICIENT_COMPARABLE_POINTS"
-                                breached = None
-                        if breached is not None:
-                            status = "BREACHED" if breached else "OK"
-                            reason = "RULE_EVALUATED"
+                                result = trend(
+                                    engine,
+                                    plan,
+                                    TrendRequest(
+                                        kind="consecutive_deterioration",
+                                        metric=metric,
+                                        min_n=monitor["min_n"],
+                                        min_delta=monitor["min_delta"],
+                                    ),
+                                )
+                                breached = any(
+                                    r["is_consecutive_deterioration"] for r in result["rows"]
+                                )
+                                if not result["rows"] or all(
+                                    r["status"] == "INSUFFICIENT_DATA" for r in result["rows"]
+                                ):
+                                    reason = "INSUFFICIENT_COMPARABLE_POINTS"
+                                    breached = None
+                            if breached is not None:
+                                status = "BREACHED" if breached else "OK"
+                                reason = "RULE_EVALUATED"
+                    except ValueError as exc:
+                        reason = "ANALYSIS_INPUT_UNAVAILABLE"
+                        e = {"value": None, "sample": 0, "status": "UNAVAILABLE",
+                             "missing_input": str(exc)}
                 artifact = self.archive.persist(
                     {"monitor_spec": monitor, "snapshot_id": sid},
                     sid,
