@@ -383,8 +383,8 @@
       "version": "1.0",
       "unit": "RUB",
       "threshold": 30,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "Плохой остаток DPD30+ — сумма RUB",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "Остаток DPD30+",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -469,8 +469,8 @@
       "version": "1.0",
       "unit": "RUB",
       "threshold": 60,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "Плохой остаток DPD60+ — сумма RUB",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "Остаток DPD60+",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -555,8 +555,8 @@
       "version": "1.0",
       "unit": "RUB",
       "threshold": 90,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "Плохой остаток DPD90+ — сумма RUB",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "Остаток DPD90+",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -705,15 +705,15 @@
       "selection_requires_qualifier": true
     },
     "first_payment_delay_amount": {
-      "title": "FD · плохой остаток",
+      "title": "FD · сумма",
       "family": "point",
       "op": "bad_amount",
       "version": "1.0",
       "unit": "RUB",
       "threshold": 1,
       "horizon": 1,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "FD · плохой остаток",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "FD · сумма",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -801,15 +801,15 @@
       "selection_requires_qualifier": true
     },
     "npl30_2mob_amount": {
-      "title": "NPL30+@2 · плохой остаток",
+      "title": "NPL30+@2 · сумма",
       "family": "point",
       "op": "bad_amount",
       "version": "1.0",
       "unit": "RUB",
       "threshold": 30,
       "horizon": 2,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "NPL30+@2 · плохой остаток",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "NPL30+@2 · сумма",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -912,15 +912,15 @@
       "selection_requires_qualifier": true
     },
     "npl30_3mob_amount": {
-      "title": "NPL30+@3 · плохой остаток",
+      "title": "NPL30+@3 · сумма",
       "family": "point",
       "op": "bad_amount",
       "version": "1.0",
       "unit": "RUB",
       "threshold": 30,
       "horizon": 3,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "NPL30+@3 · плохой остаток",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "NPL30+@3 · сумма",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -1023,15 +1023,15 @@
       "selection_requires_qualifier": true
     },
     "npl30_4mob_amount": {
-      "title": "NPL30+@4 · плохой остаток",
+      "title": "NPL30+@4 · сумма",
       "family": "point",
       "op": "bad_amount",
       "version": "1.0",
       "unit": "RUB",
       "threshold": 30,
       "horizon": 4,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "NPL30+@4 · плохой остаток",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "NPL30+@4 · сумма",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -1138,15 +1138,15 @@
       "selection_requires_qualifier": true
     },
     "npl90_4mob_amount": {
-      "title": "FPD / NPL90+@4 · плохой остаток",
+      "title": "FPD / NPL90+@4 · сумма",
       "family": "point",
       "op": "bad_amount",
       "version": "1.0",
       "unit": "RUB",
       "threshold": 90,
       "horizon": 4,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "FPD / NPL90+@4 · плохой остаток",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "FPD / NPL90+@4 · сумма",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -1254,15 +1254,15 @@
       "selection_requires_qualifier": true
     },
     "npl30_6mob_amount": {
-      "title": "NPL30+@6 · плохой остаток",
+      "title": "NPL30+@6 · сумма",
       "family": "point",
       "op": "bad_amount",
       "version": "1.0",
       "unit": "RUB",
       "threshold": 30,
       "horizon": 6,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "NPL30+@6 · плохой остаток",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "NPL30+@6 · сумма",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",
@@ -1365,15 +1365,15 @@
       "selection_requires_qualifier": true
     },
     "npl90_12mob_amount": {
-      "title": "NPL90+@12 · плохой остаток",
+      "title": "NPL90+@12 · сумма",
       "family": "point",
       "op": "bad_amount",
       "version": "1.0",
       "unit": "RUB",
       "threshold": 90,
       "horizon": 12,
-      "description": "Плохой остаток в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
-      "selection_label": "NPL90+@12 · плохой остаток",
+      "description": "Сумма в RUB. Используется при явном запросе суммы или остатка просрочки, не вместо доли.",
+      "selection_label": "NPL90+@12 · сумма",
       "selection_qualifiers": [
         "плохой остаток",
         "плохого остатка",

@@ -91,7 +91,7 @@ class Definitions:
             return {
                 "drafts": [{"id": r[0], **json.loads(r[1])} for r in self.repo.db.execute("SELECT id,value FROM definition_drafts ORDER BY rowid DESC")],
                 "versions": [{"id": r[0], **json.loads(r[1])} for r in self.repo.db.execute("SELECT id,value FROM definition_versions ORDER BY rowid DESC")],
-                "templates": self.repo.catalog.metrics,
+                "templates": self.repo.catalog.public()["metrics"],
             }
 
     def _metric(self, draft, catalog, version):

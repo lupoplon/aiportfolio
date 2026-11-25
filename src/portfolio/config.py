@@ -54,7 +54,7 @@ class Catalog:
                 return "Количество заявок"
             if spec["op"] == "approval_ratio" and spec["title"] == "Approval rate":
                 return "Доля одобренных заявок"
-        return spec["title"]
+        return re.sub("плохой остаток", "сумма", spec["title"], flags=re.IGNORECASE)
 
     def public(self) -> dict:
         tables = deepcopy(self.tables)
@@ -69,8 +69,10 @@ class Catalog:
         metrics = {key: dict(spec) for key, spec in self.metrics.items()}
         for name, spec in metrics.items():
             title = self.metric_title(name)
-            if title != spec["title"]:
+            if title != spec["title"] or spec.get("op") == "bad_amount":
                 spec.update(title=title, selection_label=title)
+            if "description" in spec:
+                spec["description"] = re.sub("плохой остаток", "Сумма", spec["description"], flags=re.IGNORECASE)
         return {
             "tables": tables,
             "metrics": metrics,

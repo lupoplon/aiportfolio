@@ -49,6 +49,16 @@ async function api(path, options = {}) {
         ? data.detail
         : JSON.stringify(data.detail),
     );
+  // Display compatibility for archived result metadata; stored artifacts stay intact.
+  function labels(value) {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, item] of Object.entries(value)) {
+      if (['title','selection_label','description'].includes(key) && typeof item === 'string')
+        value[key] = item.replace(/плохой остаток/gi, 'сумма');
+      else if (item && typeof item === 'object') labels(item);
+    }
+  }
+  labels(data);
   return data;
 }
 function fieldSpec(name) {
@@ -2197,7 +2207,7 @@ function renderOperator(kind, data) {
   if (!data) return;
   if (kind==='segment'&&data.analysis_id&&data.provenance?.plan?.request?.kind)kind=data.provenance.plan.request.kind;
   $('extraPanel').hidden=false;
-  const titles={sample:'Выборка кредитов',discover_segments:'Группы с повышенной просрочкой',consecutive_deterioration:'Три последовательных ухудшения',early_warning:'Молодые выдачи: сравнение на одинаковом MOB',partner_diagnostics:'Показатели по разрезу «Партнёр»',segment:'Сохранённый сегмент',monitor_rule:'Правило мониторинга',economic_availability:'Доступность экономики'};
+  const titles={sample:'Выборка кредитов',discover_segments:'Группы с повышенной просрочкой',consecutive_deterioration:'Три последовательных ухудшения',early_warning:'Ранний риск невызревших кредитов: сравнение на одинаковом MOB',partner_diagnostics:'Показатели по разрезу «Партнёр»',segment:'Сохранённый сегмент',monitor_rule:'Правило мониторинга',economic_availability:'Доступность экономики'};
   $('extraTitle').textContent=titles[kind]||kind;
   const target=$('extraContent');target.replaceChildren();
   if(data.as_of) target.append(node('p','Данные на '+data.as_of,'muted'));
