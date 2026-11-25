@@ -140,7 +140,21 @@ def clean_monthly(rows, loans, catalog, issues, quality):
             exclude_key(quality, "monthly", key)
         else:
             result.append(row)
-    return result
+    closed_at: dict[str, str] = {}
+    for row in result:
+        if row[catalog.col("status", "monthly")] == catalog.data["closed_status"]:
+            closed_key, closed_date = row[loan_key], row[at_key]
+            closed_at[closed_key] = min(closed_at.get(closed_key, closed_date), closed_date)
+    kept = []
+    for row in result:
+        observed_key, observed_date = row[loan_key], row[at_key]
+        if observed_key in closed_at and observed_date > closed_at[observed_key]:
+            issue(issues, "monthly", getattr(row, "source_line", None),
+                  (observed_key, observed_date), at_key, "AFTER_CLOSURE", "EXCLUDE")
+            exclude_key(quality, "monthly", (observed_key, observed_date))
+        else:
+            kept.append(row)
+    return kept
 
 
 def complete_history_masks(tables, catalog, issues, quality):
@@ -259,7 +273,19 @@ def retain_linked_facts(tables, catalog, issues, quality):
             issue(issues, "loans", number, key, loan_app, "JOIN_MISSING", "EXCLUDE")
             exclude_key(quality, "loans", key)
         else:
-            loans.append(row)
+            app = apps[row[loan_app]]
+            invalid = (
+                str(app[catalog.col("decision", "applications")]) != "2"
+                or (row.get(catalog.col("customer_id")) is not None
+                    and row[catalog.col("customer_id")] != app[catalog.col("customer_id", "applications")])
+                or (row.get(catalog.col("origination_date")) is not None
+                    and app[catalog.col("application_date", "applications")] > row[catalog.col("origination_date")])
+            )
+            if invalid:
+                issue(issues, "loans", number, key, loan_app, "RELATIONSHIP_INVALID", "EXCLUDE")
+                exclude_key(quality, "loans", key)
+            else:
+                loans.append(row)
     tables["loans"] = loans
     loan_ids = {r[loan_key] for r in loans}
     linked = {r[loan_app] for r in loans}

@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 
 from .cleaning import (
+    issue,
     clean_auxiliary, clean_monthly, clean_overdue, clean_primary, complete_history_masks,
     SourceRow, deduplicate, retain_linked_facts,
 )
@@ -229,7 +230,10 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
                 if kind == "features" and name in optional:
                     previous = apps[key].get(name)
                     if previous is not None and value is not None and previous != value:
-                        raise ValueError("VALUE_CONFLICT: признак противоречит анкете: " + name)
+                        apps[key][name] = None
+                        extras[key][namespaced] = None
+                        issue(report["issues"], kind, getattr(row, "source_line", None),
+                              (key,), name, "VALUE_CONFLICT", "NULL")
                     if previous is None:
                         apps[key][name] = value
         report["joins"][kind] = {

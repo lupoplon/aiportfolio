@@ -498,3 +498,63 @@ def test_source_column_can_be_bound_to_registered_system_role_without_changing_f
             "view": "segments", "metrics": ["issued_amount"], "snapshot_id": published.json()["snapshot_id"],
         }})
         assert result.json()["analysis"]["rows"][0]["issued_amount"] == 3000
+
+
+@pytest.mark.parametrize("defect", ["customer", "decision", "date"])
+def test_invalid_loan_relationship_excludes_only_affected_credit(defect):
+    sources = source_fixture()
+    applications = rows(sources["applications"])
+    loans = rows(sources["loans"])
+    if defect == "customer":
+        loans = [dict(r, customer_id="WRONG" if r["loan_id"] == "L1" else "C2") for r in loans]
+    elif defect == "decision":
+        applications[0]["DECISION"] = "1"
+    else:
+        applications[0]["application_date"] = "2026-01-02"
+    sources["applications"] = encode_csv(applications, list(applications[0]))
+    sources["loans"] = encode_csv(loans, list(loans[0]))
+    result = assemble(sources, Catalog())
+    assert [r["loan_id"] for r in rows(result["tables"]["loans.csv"])] == ["L2"]
+    assert [r["loan_id"] for r in rows(result["tables"]["monthly.csv"])] == ["L2"]
+    assert any(i["source"] == "loans" and i["reason"] == "RELATIONSHIP_INVALID" for i in result["report"]["issues"])
+
+
+def test_conflicting_auxiliary_attribute_is_unknown_without_losing_loans():
+    sources = source_fixture()
+    applications = [dict(r, score="600") for r in rows(sources["applications"])]
+    sources["applications"] = encode_csv(applications, list(applications[0]))
+    sources["features"] = b"application_id,score\nA1,650\n"
+    result = assemble(sources, Catalog())
+    loans = {r["loan_id"]: r for r in rows(result["tables"]["loans.csv"])}
+    assert loans["L1"]["score"] == ""
+    assert loans["L2"]["score"] == "600"
+    assert any(i["reason"] == "VALUE_CONFLICT" and i["action"] == "NULL" for i in result["report"]["issues"])
+
+
+def test_registered_optional_field_disappearance_is_explicit_in_built_catalog():
+    from portfolio.columns import catalog_for_columns, profile
+    base = Catalog()
+    settings = [{"source": "applications", "field": "score", "role": "score",
+                 "dtype": "INTEGER", "analytical_enabled": True, "discovery_enabled": False,
+                 "title": "Скор", "unit": "number"}]
+    columns = profile({"applications": (["application_id"], [])}, base, settings)
+    configured = catalog_for_columns(base, columns)
+    assert configured.tables["loans"]["fields"]["score"]["present"] is False
+    assert configured.tables["loans"]["fields"]["score"]["discovery_enabled"] is False
+    settings[0]["analytical_enabled"] = False
+    disabled = catalog_for_columns(base, profile({"applications": (["score"], [])}, base, settings))
+    assert "score" not in disabled.data["dimensions"]
+
+
+def test_observation_after_closed_credit_is_excluded_without_aborting_build():
+    sources = source_fixture()
+    observations = rows(sources["monthly"])
+    observations[0].update(status="closed", principal_balance="0")
+    observations.append(dict(observations[0], snapshot_date="2026-02-28", status="active", principal_balance="100"))
+    observations.append(dict(observations[1], snapshot_date="2026-02-28"))
+    sources["monthly"] = encode_csv(observations, list(observations[0]))
+    result = assemble(sources, Catalog())
+    observed = rows(result["tables"]["monthly.csv"])
+    assert len(observed) == 3
+    assert not any(r["loan_id"] == "L1" and r["snapshot_date"] == "2026-02-28" for r in observed)
+    assert any(i["reason"] == "AFTER_CLOSURE" for i in result["report"]["issues"])

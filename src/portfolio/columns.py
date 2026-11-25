@@ -160,6 +160,18 @@ def catalog_for_columns(base, columns):
                 raise ValueError("Системный ключ/время признака не включается в поиск или разрезы")
             continue
         if item["role"] is not None:
+            role = item["role"]
+            peers = [c for c in columns if c.get("role") == role and not c["protected"]]
+            present = any(c["present"] for c in peers)
+            enabled = any(c["analytical_enabled"] for c in peers)
+            search = any(c["discovery_enabled"] for c in peers)
+            for table in data["tables"].values():
+                if role in table["fields"]:
+                    table["fields"][role].update(present=present, discovery_enabled=search)
+            if not enabled and role in data["dimensions"]:
+                data["dimensions"].remove(role)
+            elif enabled and role not in data["dimensions"]:
+                data["dimensions"].append(role)
             continue
         if not item["analytical_enabled"]:
             name = item["logical_name"]
