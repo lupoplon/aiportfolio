@@ -193,7 +193,7 @@ def test_nonfinite_money_unknown_decision_and_duplicate_keys_rejected(app):
     base = bundles(app.repo.catalog, count=96)["2026-06-01"]
     for source, field, value in [
         ("monthly.csv", "principal_balance", "NaN"),
-        ("applications.csv", "DECISION", "7"),
+        ("applications.csv", "decision", "7"),
     ]:
 
         def corrupt(name, rows):
@@ -231,7 +231,7 @@ def test_point_mob_cure_closed_and_zero_balance_account_are_distinct(tmp_path):
                 application_id=str(i),
                 customer_id=str(i),
                 application_date="2025-01-01",
-                DECISION=2,
+                decision=2,
                 product="POS",
             )
         )

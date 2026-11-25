@@ -1,5 +1,5 @@
 {
-  "version": "1",
+  "version": "2",
   "tables": {
     "applications": {
       "name": "applications",
@@ -26,10 +26,15 @@
           "title": "Дата заявки"
         },
         "decision": {
-          "name": "DECISION",
+          "name": "decision",
           "type": "INTEGER",
           "required": true,
-          "title": "Решение"
+          "title": "Решение",
+          "value_labels": {
+            "0": "Отказ",
+            "1": "Одобрено без выдачи",
+            "2": "Выдано"
+          }
         },
         "product": {
           "name": "product",
@@ -251,7 +256,11 @@
           "name": "status",
           "type": "TEXT",
           "required": true,
-          "title": "Статус"
+          "title": "Статус",
+          "value_labels": {
+            "active": "Активен",
+            "closed": "Закрыт"
+          }
         },
         "customer_id": {
           "name": "customer_id",
@@ -1409,26 +1418,28 @@
       "selection_requires_qualifier": true
     },
     "approval_rate": {
-      "title": "Approval rate",
+      "title": "Доля одобренных заявок",
       "family": "application",
       "op": "approval_ratio",
       "version": "1.0",
       "unit": "ratio",
-      "description": "Заявки по дате подачи; DECISION 1 или 2 = одобрено; база все заявки с решением 0/1/2.",
+      "description": "Заявки по дате подачи; decision 1 или 2 = одобрено; база все заявки с решением 0/1/2.",
       "aliases": [
         "approval_rate"
-      ]
+      ],
+      "selection_label": "Доля одобренных заявок"
     },
     "application_count": {
-      "title": "Заявки",
+      "title": "Количество заявок",
       "family": "application",
       "op": "count",
       "version": "1.0",
       "unit": "count",
-      "description": "Заявки по дате подачи; DECISION 1 или 2 = одобрено; база все заявки с решением 0/1/2.",
+      "description": "Заявки по дате подачи; decision 1 или 2 = одобрено; база все заявки с решением 0/1/2.",
       "aliases": [
         "application_count"
-      ]
+      ],
+      "selection_label": "Количество заявок"
     },
     "npl30_2mob_account_rate": {
       "title": "NPL30+ · MOB2 · доля по количеству, %",

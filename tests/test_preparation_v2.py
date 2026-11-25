@@ -11,7 +11,7 @@ from portfolio.preparation import assemble, encode_csv
 
 def source_fixture():
     return {
-        "applications": b"application_id,customer_id,application_date,DECISION,product\nA1,C1,2026-01-01,2,POS\nA2,C2,2026-01-01,2,POS\n",
+        "applications": b"application_id,customer_id,application_date,decision,product\nA1,C1,2026-01-01,2,POS\nA2,C2,2026-01-01,2,POS\n",
         "loans": b"loan_id,application_id,origination_date,original_principal_amount,interest_rate,original_term_months\nL1,A1,2026-01-01,1000,0.2,12\nL2,A2,2026-01-01,2000,0.2,12\n",
         "monthly": b"loan_id,snapshot_date,principal_balance,status\nL1,2026-01-31,900,active\nL2,2026-01-31,1800,active\n",
         "overdue": b"customer_id,loan_id,overdue_start_date,overdue_end_date\n",
@@ -131,7 +131,7 @@ def test_conflicting_loan_key_is_excluded_with_dependents_without_changing_decis
     assert [r["loan_id"] for r in rows(result["tables"]["loans.csv"])] == ["L2"]
     assert [r["loan_id"] for r in rows(result["tables"]["monthly.csv"])] == ["L2"]
     apps = {r["application_id"]: r for r in rows(result["tables"]["applications.csv"])}
-    assert apps["A1"]["DECISION"] == "2"
+    assert apps["A1"]["decision"] == "2"
     assert result["report"]["quality"]["unlinked_applications"] == ["A1"]
     assert any(i["source"] == "loans" and i["reason"] == "DUPLICATE_CONFLICT"
                for i in result["report"]["issues"])
@@ -153,7 +153,7 @@ def test_conflicting_feature_fields_become_null_but_agreed_fields_survive():
 
 
 @pytest.mark.parametrize("source,field,value", [
-    ("applications", "DECISION", "unknown"),
+    ("applications", "decision", "unknown"),
     ("loans", "original_principal_amount", "-5"),
     ("loans", "origination_date", "not-a-date"),
 ])
@@ -508,7 +508,7 @@ def test_invalid_loan_relationship_excludes_only_affected_credit(defect):
     if defect == "customer":
         loans = [dict(r, customer_id="WRONG" if r["loan_id"] == "L1" else "C2") for r in loans]
     elif defect == "decision":
-        applications[0]["DECISION"] = "1"
+        applications[0]["decision"] = "1"
     else:
         applications[0]["application_date"] = "2026-01-02"
     sources["applications"] = encode_csv(applications, list(applications[0]))

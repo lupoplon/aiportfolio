@@ -32,7 +32,7 @@ def counts_app(tmp_path):
             lid = f"L{origin}-{j}"
             common = {"customer_id": "C" + lid, "product": "cash", "region": origin}
             records["applications"].append(
-                dict(common, application_id="A" + lid, application_date=origin, DECISION=2)
+                dict(common, application_id="A" + lid, application_date=origin, decision=2)
             )
             records["loans"].append(
                 dict(

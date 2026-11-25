@@ -184,18 +184,23 @@ def execute_read_operation(engine, plan, request):
                 if name in {f["name"] for f in c.tables[source]["fields"].values()}
             ],
         }
+        if source == "applications":
+            allowed.update(c.dimensions())
+            allowed.add(c.col("loan_id"))
         if len(set(columns)) != len(columns) or not set(columns) <= allowed:
             raise ValueError("Недопустимые колонки sample")
         for f in plan.filters:
-            c.field(f.field, source)
+            c.field(f.field, "loans" if source == "applications" else source)
         from .data import mob, month
         from .engine import condition_matches
 
-        rows = [
-            r
-            for r in engine._rows(source)
-            if all(condition_matches(r.get(f.field), f.op, f.value) for f in plan.filters)
-        ]
+        if source == "applications":
+            from .application_metrics import select
+
+            rows = select(engine, plan)
+        else:
+            rows = [r for r in engine._rows(source)
+                    if all(condition_matches(r.get(f.field), f.op, f.value) for f in plan.filters)]
         origin = c.col(
             "application_date" if source == "applications" else "origination_date", source
         )

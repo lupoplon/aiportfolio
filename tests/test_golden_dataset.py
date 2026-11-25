@@ -102,7 +102,7 @@ def sql_expected(app, name):
     if name == "decisions_quarter":
         apps = app.engine._rows("applications")
         counts = Counter(
-            r["DECISION"]
+            r["decision"]
             for r in apps
             if r["product"] == "POS" and "2026-04-01" <= r["application_date"] < "2026-07-01"
         )
@@ -115,7 +115,7 @@ def sql_expected(app, name):
                     r["application_id"] not in links
                     for r in app.engine._rows("applications")
                     if r["product"] == "POS"
-                    and r["DECISION"] == 2
+                    and r["decision"] == 2
                     and "2026-04-01" <= r["application_date"] < "2026-07-01"
                 )
             ]

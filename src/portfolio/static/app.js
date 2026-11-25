@@ -828,16 +828,21 @@ function renderChart() {
       max: Math.max(...values) * 1.15 || 1,
     });
   }
-  ids.forEach((id, index) => renderMetricChart(id, index, ids, units, scales));
+  for (const unit of units) {
+    const unitIds = ids.filter(id => source.columns.find(c => c.id === id)?.unit === unit);
+    if (units.length > 1) $("chart").append(node('h4', {RUB:'Суммы, руб.',ratio:'Доли, %',count:'Количество'}[unit] || unit));
+    unitIds.forEach((id, index) => renderMetricChart(id, index, unitIds, [unit], scales));
+  }
   for (const title of $("chart").querySelectorAll("svg title")) {
     title.parentElement.dataset.chartTooltip = title.textContent;
     title.remove();
   }
   $("chartTooltip").hidden = true;
   if (plan.view !== "segments") {
-    const svg = $("chart").querySelector("svg");
+    for (const svg of $("chart").querySelectorAll("svg")) {
+    const unitIds = ids.filter(id => source.columns.find(c => c.id === id)?.unit === svg.dataset.chartUnit);
     const dates = [...new Set(source.rows.map((r) => r.period))].sort();
-    const right = 24 + Math.max(0, units.length - 1) * 95;
+    const right = 24;
     const width = (1000 - 78 - right) / Math.max(1, dates.length);
     if (svg)
       dates.forEach((date, i) => {
@@ -856,7 +861,7 @@ function renderChart() {
             const heading = plan.groups.length ? segmentLabel(row) + "\n" : "";
             return (
               heading +
-              ids
+              unitIds
                 .map((mid) => {
                   const c = source.columns.find((c) => c.id === mid);
                   return c.title + ": " + fmt(row[mid], c.unit);
@@ -867,6 +872,7 @@ function renderChart() {
           .join("\n\n");
         svg.append(hit);
       });
+    }
   }
 }
 function renderMetricChart(id, metricIndex, ids, units, scales) {
@@ -881,8 +887,8 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
     return;
   }
   if (plan.view === "segments") {
-    const rows = source.rows.filter((row) => Number.isFinite(row[id]));
-    if (!rows.length) {
+    const rows = source.rows;
+    if (!rows.some(row => Number.isFinite(row[id]))) {
       $("chart").append(node("p", "Нет доступных значений.", "muted"));
       return;
     }
@@ -892,6 +898,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
       "viewBox",
       "0 0 1000 " + (rows.length * 30 * ids.length + 10),
     );
+    svg.dataset.chartUnit = col.unit;
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", col.title + " по сегментам");
     const scale = Math.max(
@@ -900,6 +907,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
       1e-12,
     );
     rows.forEach((row, i) => {
+      if (!Number.isFinite(row[id])) return;
       const text = document.createElementNS(ns, "text");
       text.setAttribute("x", 4);
       text.setAttribute("y", (i * ids.length + metricIndex) * 30 + 20);
@@ -908,7 +916,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
         (ids.length > 1 ? col.title + " · " : "") + segmentLabel(row);
       const rect = document.createElementNS(ns, "rect");
       rect.setAttribute("x", 340);
-      rect.setAttribute("y", i * 30 + 4);
+      rect.setAttribute("y", (i * ids.length + metricIndex) * 30 + 4);
       rect.setAttribute("width", (Math.abs(row[id]) / scale) * 530);
       rect.setAttribute("height", 22);
       rect.setAttribute(
@@ -925,12 +933,12 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
       rect.append(title);
       const value = document.createElementNS(ns, "text");
       value.setAttribute("x", 880);
-      value.setAttribute("y", i * 30 + 20);
+      value.setAttribute("y", (i * ids.length + metricIndex) * 30 + 20);
       value.setAttribute("font-size", 12);
       value.textContent = fmt(row[id], col.unit);
       svg.append(text, rect, value);
     });
-    const combined = $("chart").querySelector("svg");
+    const combined = [...$("chart").querySelectorAll("svg")].find(svg => svg.dataset.chartUnit === col.unit);
     if (combined) combined.append(...svg.childNodes);
     else $("chart").append(svg);
     return;
@@ -1009,6 +1017,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
     sy = (v) => H - B - ((v - min) / (max - min)) * (H - B - T);
   const ns = "http://www.w3.org/2000/svg",
     svg = document.createElementNS(ns, "svg");
+  svg.dataset.chartUnit = col.unit;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", col.title + " по месяцам");
@@ -1032,7 +1041,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
         y: 12,
         "font-size": 10,
       },
-      col.unit,
+      ({RUB:"₽",ratio:"%",count:"шт."}[col.unit]||col.unit),
     );
   for (let i = 0; drawAxis && i < 5; i++) {
     const v = min + ((max - min) * i) / 4,
@@ -1066,7 +1075,8 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
         );
     });
   // The core computes the historical mean and confidence bounds per segment.
-  let bandIndex = metricIndex * series.size;
+  const metricColorIndex = Math.max(0, (chartMetrics||ids).indexOf(id));
+  let bandIndex = metricColorIndex * series.size;
   for (const points of series.values()) {
     const color = palette[bandIndex++ % palette.length];
     const bounds = overlay.filter(
@@ -1138,8 +1148,11 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
     });
     $("legend").append(node("span", "Порог: " + fmt(threshold, col.unit)));
   }
+  const barIds = ids.filter(mid => ['amount','count','bad_amount','bad_count'].includes(catalog.metrics[mid]?.op) || mid.endsWith(':contribution'));
+  const barSlot = Math.min(52, ((W - L - R) / Math.max(1, dates.length)) * 0.82) / Math.max(1, barIds.length);
+  const barOffset = (barIds.indexOf(id) - (barIds.length - 1) / 2) * barSlot;
   const stackLevels = new Map();
-  let si = metricIndex * series.size;
+  let si = metricColorIndex * series.size;
   for (const points of series.values()) {
     const color = palette[si % palette.length];
     const displayKey =
@@ -1150,10 +1163,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
       const x = sx(p.period),
         y = sy(p[id]);
       if (bars) {
-        const width = Math.max(
-          2,
-          Math.min(52, ((W - L - R) / Math.max(1, dates.length)) * 0.82),
-        );
+        const width = barSlot * 0.88;
         let base = 0,
           end = p[id];
         if (stacked) {
@@ -1170,12 +1180,14 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
         const baseY = sy(base),
           endY = sy(end);
         const rect = elem("rect", {
-          x: x - width / 2,
+          x: x + barOffset - width / 2,
+          "data-metric": id,
+          "data-period": p.period,
           y: Math.min(baseY, endY),
           width,
           height: Math.abs(baseY - endY),
           fill: color,
-          opacity: ids.length > 1 ? 0.55 : 0.85,
+          opacity: 0.85,
         });
         const title = document.createElementNS(ns, "title");
         title.textContent =
@@ -1222,7 +1234,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
     $("legend").append(legend);
     si++;
   }
-  const combined = $("chart").querySelector("svg");
+  const combined = [...$("chart").querySelectorAll("svg")].find(item => item.dataset.chartUnit === col.unit);
   if (combined) combined.append(...svg.childNodes);
   else $("chart").append(svg);
 }
@@ -2152,6 +2164,7 @@ async function init() {
     } else await newSession();
     await refreshMonitors();
     document.querySelectorAll("[data-operation]").forEach(b => {b.disabled=false;});
+    populateContextActions();
     if (session.last_artifact_id) {
       const savedArtifact=await api("/api/artifacts/"+session.last_artifact_id);
       renderOperator(savedArtifact.provenance?.plan?.request?.kind||"segment",savedArtifact);
@@ -2203,25 +2216,27 @@ function renderOperator(kind, data) {
   if (!data) return;
   if (kind==='segment'&&data.analysis_id&&data.provenance?.plan?.request?.kind)kind=data.provenance.plan.request.kind;
   $('extraPanel').hidden=false;
-  const titles={sample:'Выборка кредитов',discover_segments:'Плохие сочетания',consecutive_deterioration:'Три последовательных ухудшения',early_warning:'Ранние сигналы',partner_diagnostics:'Диагностика партнёров',segment:'Сохранённый сегмент',monitor_rule:'Правило мониторинга',economic_availability:'Доступность экономики'};
+  const titles={sample:'Выборка кредитов',discover_segments:'Группы с повышенной просрочкой',consecutive_deterioration:'Три последовательных ухудшения',early_warning:'Молодые выдачи: сравнение на одинаковом MOB',partner_diagnostics:'Показатели по разрезу «Партнёр»',segment:'Сохранённый сегмент',monitor_rule:'Правило мониторинга',economic_availability:'Доступность экономики'};
   $('extraTitle').textContent=titles[kind]||kind;
   const target=$('extraContent');target.replaceChildren();
-  target.append(node('p', 'Срез: '+(data.snapshot_id?.slice(0,12)||'—')+' · '+(data.as_of||'')+' · '+(data.status||''),'muted'));
+  if(data.as_of) target.append(node('p','Данные на '+data.as_of,'muted'));
+  if(data.rows?.some(r=>r.predicate)) target.append(node('p','Условия строк дополняют выбранные фильтры. Размер базы и сравнение показаны в таблице.','muted'));
   if (data.warnings) data.warnings.forEach(w=>target.append(node('p',w.includes('FD is observed')?'FD — наблюдаемая задержка на MOB1. Незрелый NPL@4MOB не заменяется прогнозом.':w.includes('Association')?'Сегменты могут пересекаться; их вклад нельзя просто складывать. Связь не доказывает причину.':w,'muted')));
   if (data.forecast_status) target.append(node('p','Прогноз NPL@4MOB: '+(data.forecast_status==='unavailable'?'недоступен — валидированная модель не подключена':data.forecast_status))); 
-  if (kind==='sample') target.append(node('p','Показано '+data.returned_count+' из '+data.eligible_count+' · '+data.method));
+  if (kind==='sample') target.append(node('p','Показано '+data.returned_count+' из '+data.eligible_count+' подходящих договоров.'));
   const rows=data.rows||(data.evidence?[{metric:data.metric,observed_value:data.evidence.value,sample_n:data.evidence.sample,availability:data.status}]:[]);
   if (!rows.length && !['DRAFT','ACTIVE'].includes(data.status) && !data.id) target.append(node('p',data.status==='UNAVAILABLE'?'Недоступно: '+(data.missing_inputs||[]).join(', '):'Нет подходящих наблюдений. Проверьте период, зрелость и размер выборки.'));
   else {
     const columns = {
-      discover_segments:[['segment_ref','Сегмент'],['metric_value','Риск','ratio'],['benchmark','Сопоставимая база','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['comparison_n','В сравнении','count'],['excess_bad_exposure','Избыточная плохая экспозиция','RUB']],
+      discover_segments:[['segment_label','Условия группы'],['metric_value','Риск','ratio'],['benchmark','Сопоставимая база','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['comparison_n','В сравнении','count'],['excess_bad_exposure','Избыточная плохая экспозиция','RUB']],
       consecutive_deterioration:[['segment_ref','Сегмент'],['months','Месяцы'],['measurements','Четыре значения'],['transitions','Три изменения'],['samples','n по месяцам'],['trend','Ухудшение подряд']],
       early_warning:[['cohort','Винтаж'],['segment_ref','Сегмент'],['current_mob','MOB','count'],['observed','Ранняя просрочка','ratio'],['reference_value','История на том же MOB','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['mature_metric','NPL30@4MOB']],
       partner_diagnostics:[['partner_id','Партнёр'],['applications','Заявки','count'],['approval_rate','Одобрение','ratio'],['loans','Зрелые выдачи','count'],['risk_value','Зрелый риск','ratio'],['volume_delta','Δ выдач','count'],['risk_delta','Δ риска','percentage_points'],['economy','Экономика']],
       economic_availability:[['metric','Метрика'],['availability','Доступность'],['dependencies','Необходимые данные']],
       monitor_rule:data.evidence?[['metric','Метрика'],['observed_value','Значение','ratio'],['sample_n','Наблюдений','count'],['availability','Состояние']]:[['name','Название'],['metric','Метрика'],['rule_type','Условие'],['availability','Статус']]
     }[kind] || Object.keys(rows[0]).filter(k=>!['predicate','points','uncertainty','value'].includes(k)).map(k=>[k,label(k)]);
-    const display=rows.map(r=>({...r,
+    const groupLabel=r=>{const filters=r.predicate||r.expression;return filters?.length?filters.map(f=>label(f.field)+' '+({eq:'=',ne:'≠',gte:'≥',gt:'>',lte:'≤',lt:'<',in:'в списке',not_in:'вне списка',is_null:'не заполнено',not_null:'заполнено'}[f.op]||f.op)+' '+(Array.isArray(f.value)?f.value.join(', '):f.value??'')).join(' · '):'Текущий отбор';};
+    const display=rows.map(r=>({...r, segment_label:groupLabel(r),
       months:r.dates?.map(d=>d.slice(0,7)).join(' → '),
       measurements:r.values?.map(v=>fmt(v,'ratio')).join(' → '),
       transitions:r.deltas?.map(v=>fmt(v,'percentage_points')).join(' / '),
@@ -2245,7 +2260,7 @@ function renderOperator(kind, data) {
     };redraw();target.append(wrap);
     rows.forEach((row,index)=>{
       const block=node('div',undefined,'mvp-row-actions');
-      block.append(node('strong',row.segment_ref||row.partner_id||row.metric||('Строка '+(index+1))));
+      block.append(node('strong',row.predicate||row.expression?groupLabel(row):row.partner_id||label(row.metric)||('Строка '+(index+1))));
       if (row.source_analysis_id&&row.expression) {
         const openSaved=node('button','Открыть сохранённый сегмент');
         openSaved.onclick=()=>portfolioAction({kind:'segment',action:'open_saved',name:row.id,version:row.version}).catch(e=>notify(e.message));block.append(openSaved);
@@ -2262,7 +2277,7 @@ function renderOperator(kind, data) {
           try {await portfolioAction({kind:'monitor_rule',action:'draft',name:row.segment_ref||row.partner_id||'Наблюдение',metric:data.metric,predicate:row.predicate,rule_type:kind==='consecutive_deterioration'?'consecutive_deterioration':'threshold'});}catch(e){notify(e.message);}
         };block.append(monitor);
       }
-      block.append(evidenceDetails('Свидетельства',row));target.append(block);
+      if(block.querySelector('button'))target.append(block);
     });
   }
   if (data.portfolio_points) {
@@ -2288,7 +2303,7 @@ function renderOperator(kind, data) {
     target.append(evidenceDetails('Проверить черновик правила',draft));
     const activate=node('button','Активировать проверенное правило');activate.onclick=()=>portfolioAction({kind:'monitor_rule',action:'activate',monitor_id:draft.monitor_id}).catch(e=>notify(e.message));target.append(activate);
   }
-  target.append(evidenceDetails('Как рассчитано · план и версии',data.provenance||data));
+  target.append(evidenceDetails('Технические детали расчёта',data.provenance||data));
   if (data.excluded_candidates) target.append(evidenceDetails('Исключения и область поиска',{excluded:data.excluded_candidates,search_space:data.search_space,source_exclusions:data.source_exclusions,multiple_testing_policy:data.multiple_testing_policy}));
 }
 async function loadPortfolioAlerts() {
@@ -2302,6 +2317,28 @@ async function loadPortfolioAlerts() {
     };card.append(open);target.append(card);
   }
 }
+function populateContextActions() {
+  const early=$('earlyMetric'), features=$('discoveryFeatures');
+  if(!catalog||!early||!features)return;
+  early.replaceChildren();features.replaceChildren();
+  for(const [id,spec] of Object.entries(catalog.metrics)) {
+    if(spec.family==='point'&&spec.op==='ratio'&&spec.horizon>=1&&spec.horizon<=3)early.add(new Option(spec.title+' · MOB'+spec.horizon,id));
+  }
+  if([...early.options].some(o=>o.value==='first_payment_delay'))early.value='first_payment_delay';
+  for(const field of catalog.dimensions) {
+    const entry=Object.entries(catalog.tables.loans.fields).find(([,spec])=>spec.name===field);
+    if(!entry)continue;
+    const [role,spec]=entry;
+    if(spec.present===false||!(spec.discovery_enabled??['channel','score','product','new_repeat','region','partner_id'].includes(role)))continue;
+    const option=new Option(spec.title||field,field);option.selected=['channel','score'].includes(role);features.add(option);
+  }
+}
+async function contextAction(button, request) {
+  button.disabled=true;try{await portfolioAction(request);}catch(error){notify(error.message);}finally{button.disabled=false;}
+}
+$('runEarly').onclick=()=>{const metric=$('earlyMetric').value;contextAction($('runEarly'),{kind:'early_warning',metric,current_mob:catalog.metrics[metric].horizon,group_scope:'current_context',min_n:Number($('earlyMin').value)});};
+$('runTrend').onclick=()=>contextAction($('runTrend'),{kind:'consecutive_deterioration',group_scope:'current_context',min_n:Number($('trendMin').value)});
+$('runDiscovery').onclick=()=>contextAction($('runDiscovery'),{kind:'discover_segments',features:[...$('discoveryFeatures').selectedOptions].map(o=>o.value),score_edges:$('discoveryEdges').value.split(',').map(v=>Number(v.trim())),min_n:Number($('discoveryMin').value)});
 document.querySelectorAll('[data-operation]').forEach(b=>b.onclick=()=>{
   b.disabled=true;portfolioAction({kind:b.dataset.operation}).catch(e=>notify(e.message)).finally(()=>b.disabled=false);
 });

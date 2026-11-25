@@ -345,7 +345,7 @@ class Repository:
             app_id = loan[c.col("application_id")]
             app = apps.get(app_id)
             if not app or app[c.col("decision", "applications")] != 2:
-                raise ValueError("Выдача должна ссылаться на заявку DECISION=2")
+                raise ValueError("Выдача должна ссылаться на заявку decision=2")
             if app[c.col("customer_id", "applications")] != loan[c.col("customer_id")]:
                 raise ValueError("Клиент заявки и выдачи различается")
             issued_app_ids.add(app_id)
@@ -380,7 +380,7 @@ class Repository:
         for app_id, app in apps.items():
             decision = app[c.col("decision", "applications")]
             if decision not in {0, 1, 2}:
-                raise ValueError("DECISION должен быть 0, 1 или 2")
+                raise ValueError("decision должен быть 0, 1 или 2")
             if (decision == 2 and app_id not in issued_app_ids
                     and app_id not in (quality or {}).get("unlinked_applications", [])):
-                raise ValueError("Заявка DECISION=2 не имеет выдачи")
+                raise ValueError("Заявка decision=2 не имеет выдачи")

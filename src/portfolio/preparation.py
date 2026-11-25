@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .cleaning import (
     issue,
-    clean_auxiliary, clean_monthly, clean_overdue, clean_primary, complete_history_masks,
+    clean_auxiliary, clean_inline_features, clean_monthly, clean_overdue, clean_primary, complete_history_masks,
     SourceRow, deduplicate, retain_linked_facts,
 )
 from .columns import ColumnSetting, ColumnSettings, bind_columns, catalog_for_columns, profile, source_roles
@@ -24,16 +24,40 @@ from .identity import digest
 from .overdue import END, START, apply_overdues, parse_dpd
 
 SOURCES = {
-    "applications": "Анкеты",
-    "loans": "Выдачи",
+    "applications": "Заявки и выдачи",
     "monthly": "Срезы портфеля",
     "overdue": "Просрочки",
     "features": "Признаки",
     "bki": "Признаки БКИ",
 }
 CORE = ("applications", "loans", "monthly")
-REQUIRED_SOURCES = (*CORE, "overdue")
-ASSEMBLY_VERSION = 4
+REQUIRED_SOURCES = ("applications", "monthly", "overdue")
+ASSEMBLY_VERSION = 5
+
+
+def source_catalog(catalog):
+    """Upgrade input names without rewriting historical catalogs or snapshots."""
+    from copy import deepcopy
+
+    data = deepcopy(catalog.data)
+    decision = data["tables"]["applications"]["fields"]["decision"]
+    if decision["name"].casefold() == "decision":
+        previous = decision["name"]
+        decision["name"] = "decision"
+        for setting in data.get("column_settings", []):
+            if setting["source"] == "applications" and setting["field"] == previous:
+                setting["field"] = "decision"
+    defaults = Catalog().data
+    for table, role in (("applications", "decision"), ("monthly", "status")):
+        data["tables"][table]["fields"][role].setdefault(
+            "value_labels", defaults["tables"][table]["fields"][role]["value_labels"],
+        )
+    for metric in data["metrics"].values():
+        if metric["family"] == "application" and metric["op"] == "count" and metric["title"] == "Заявки":
+            metric.update(title="Количество заявок", selection_label="Количество заявок")
+    if data != catalog.data:
+        data["version"] = "sources." + digest(data)[:16]
+    return Catalog(data=data)
 
 
 def source_keys(kind, catalog):
@@ -60,7 +84,7 @@ def validate_source_headers(headers, kind, catalog):
 
 
 def read_source(content, kind, catalog, *, strict_headers=True):
-    if kind not in SOURCES:
+    if kind not in SOURCES and kind != "loans":
         raise ValueError("Неизвестный источник")
     if len(content) > catalog.data["limits"]["max_upload_bytes"]:
         raise ValueError("Слишком большой файл")
@@ -128,6 +152,8 @@ def unique(rows, keys, kind, dpd_key=None):
 
 
 def assemble(sources: dict[str, bytes], catalog: Catalog):
+    if "loans" not in sources:
+        catalog = source_catalog(catalog)
     missing = set(REQUIRED_SOURCES) - sources.keys()
     if missing:
         raise ValueError("FIELD_ABSENT: не загружены " + ", ".join(sorted(missing)))
@@ -174,9 +200,22 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
             "sha256": hashlib.sha256(content).hexdigest(),
         }
         report["nulls"][kind] = {h: sum(r[h] is None for r in tables[kind]) for h in headers}
+    unified = "loans" not in tables
+    if unified:
+        credit_fields = [spec["name"] for spec in catalog.tables["loans"]["fields"].values()]
+        projected = [SourceRow({field: row.get(field) for field in credit_fields},
+                               line=getattr(row, "source_line", None))
+                     for row in tables["applications"]
+                     if row.get(catalog.col("decision", "applications")) == "2"]
+        tables["loans"], credit_duplicates = deduplicate(
+            projected, [catalog.col("loan_id")], "loans", report["issues"], report["quality"],
+        )
+        report["duplicates"]["applications"] += credit_duplicates
     tables["applications"] = clean_primary(
         tables["applications"], catalog, "applications", report["issues"], report["quality"]
     )
+    if unified:
+        tables["applications"] = clean_inline_features(tables["applications"], catalog, report["issues"])
     retain_linked_facts(tables, catalog, report["issues"], report["quality"])
     for row in tables["applications"]:
         absent = [
@@ -217,25 +256,23 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
                     continue
                 namespaced = kind + "__" + name
                 extras[key][namespaced] = value
-                for spec in catalog.tables["applications"]["fields"].values():
-                    if spec.get("source") == kind and spec.get("source_field") == name:
-                        apps[key][spec["name"]] = value
-                report["unregistered_features"].append(namespaced)
-                # Only general, registered optional attributes may enrich applications.
-                optional = {
-                    s["name"]
-                    for s in catalog.tables["applications"]["fields"].values()
-                    if not s["required"]
-                }
+                optional = {spec["name"] for spec in catalog.tables["applications"]["fields"].values()
+                            if not spec["required"]}
+                destinations = {spec["name"] for spec in catalog.tables["applications"]["fields"].values()
+                                if spec.get("source") == kind and spec.get("source_field") == name}
                 if kind == "features" and name in optional:
-                    previous = apps[key].get(name)
+                    destinations.add(name)
+                if namespaced in apps[key] or namespaced in optional:
+                    destinations.add(namespaced)
+                for destination in destinations:
+                    previous = apps[key].get(destination)
                     if previous is not None and value is not None and previous != value:
-                        apps[key][name] = None
+                        apps[key][destination] = None
                         extras[key][namespaced] = None
                         issue(report["issues"], kind, getattr(row, "source_line", None),
-                              (key,), name, "VALUE_CONFLICT", "NULL")
-                    if previous is None:
-                        apps[key][name] = value
+                              (key,), destination, "VALUE_CONFLICT", "NULL")
+                    elif previous is None:
+                        apps[key][destination] = value
         report["joins"][kind] = {
             "matched_applications": len(matched),
             "unmatched_applications": len(apps) - len(matched),
@@ -245,7 +282,7 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
             ),
             "as_of_missing": sum(not r.get("as_of") for r in rows),
         }
-        if kind not in sources:
+        if kind not in sources and not unified:
             report["warnings"].append(kind + ": источник не загружен; признаки недоступны")
         elif any(not r.get("as_of") for r in rows):
             report["warnings"].append(
@@ -261,13 +298,13 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
         for role, field in loan_fields.items():
             if role in catalog.tables["applications"]["fields"] and role not in {"application_id"}:
                 source = catalog.col(role, "applications")
-                if row.get(field["name"]) is None:
+                if unified or row.get(field["name"]) is None:
                     row[field["name"]] = app.get(source)
         extended = dict(row)
         additions = {"application__" + k: v for k, v in app.items()} | extras[app[app_key]]
         collisions = set(extended) & set(additions)
         registered = {v["name"] for v in catalog.tables["loans"]["fields"].values()
-                      if v.get("source") in {"features", "bki"}}
+                      if v.get("source") in {"applications", "features", "bki"}}
         if collisions - registered:
             raise ValueError(
                 "FIELD_COLLISION: имена исходных полей совпали с именами колонок витрины"
@@ -332,6 +369,29 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
         validator.db.close()
     for source, source_info in report["sources"].items():
         source_info["retained_rows"] = len(tables[source])
+    if unified:
+        by_application = {row[catalog.col("application_id")]: row for row in tables["loans"]}
+        mart = []
+        for app in tables["applications"]:
+            loan = by_application.get(app[app_key], {})
+            mart.append({**{spec["name"]: None for spec in loan_fields.values()},
+                         **{key: value for key, value in app.items()
+                            if key not in {spec["name"] for spec in loan_fields.values()}
+                            or key in {spec["name"] for spec in catalog.tables["applications"]["fields"].values()}},
+                         **loan, **extras[app[app_key]]})
+        exports.pop(catalog.table("loans") + ".csv", None)
+        headers = list(dict.fromkeys([
+            *[spec["name"] for spec in catalog.tables["applications"]["fields"].values()],
+            *[spec["name"] for spec in loan_fields.values()],
+        ]))
+        exports[catalog.table("applications") + ".csv"] = encode_csv(mart, headers)
+        for item in report["issues"]:
+            if item["source"] == "loans":
+                item["source"] = "applications"
+        report["source_grain"] = "one_application_optional_loan"
+        registered = {spec["name"] for table in catalog.tables.values() for spec in table["fields"].values()}
+        report["unregistered_features"] = sorted(set(report["unregistered_features"]) |
+            (set(report["sources"]["applications"]["columns"]) - registered))
     components = report["overdue"]["components"]
     issues = report["issues"]
     artifacts = {
@@ -450,6 +510,8 @@ class Preparation:
             self.repo.db.execute(
                 "INSERT OR REPLACE INTO prep_slots VALUES(?,?,?)", (bid, kind, sid)
             )
+            if kind == "applications" and self.repo.catalog.col("loan_id") in headers:
+                self.repo.db.execute("DELETE FROM prep_slots WHERE batch_id=? AND kind='loans'", (bid,))
             self.repo.db.commit()
             return value
 
@@ -469,7 +531,8 @@ class Preparation:
                 "SELECT v.id,v.value FROM prep_column_versions v JOIN prep_column_slots s "
                 "ON s.version_id=v.id WHERE s.batch_id=?", (bid,),
             ).fetchone()
-            settings = json.loads(selected["value"]) if selected else self.repo.catalog.data.get("column_settings", [])
+            catalog = source_catalog(self.repo.catalog)
+            settings = json.loads(selected["value"]) if selected else catalog.data.get("column_settings", [])
             sources = {}
             for source in self.repo.db.execute(
                 "SELECT s.kind,s.content FROM prep_slots p JOIN prep_sources s ON s.id=p.source_id "
@@ -480,9 +543,9 @@ class Preparation:
             roles = {source: {role: {
                 "dtype": spec["type"], "title": spec["title"],
                 "protected": role == "as_of" or bool(spec["required"] and role not in self.repo.catalog.data["dimensions"]),
-            } for role, spec in source_roles(source, self.repo.catalog).items()} for source in SOURCES}
+            } for role, spec in source_roles(source, catalog).items()} for source in SOURCES}
             return {"version": selected["id"] if selected else digest(settings) if settings else None,
-                    "columns": profile(sources, self.repo.catalog, settings), "roles": roles}
+                    "columns": profile(sources, catalog, settings), "roles": roles}
 
     def configure_columns(self, bid, request):
         request = ColumnSettings.model_validate(request)
@@ -529,10 +592,11 @@ class Preparation:
             refs = {r["kind"]: r["id"] for r in slots}
             base_catalog = self.repo.catalog
             configured = self.columns(bid)
+            input_catalog = source_catalog(base_catalog) if "loans" not in sources else base_catalog
             catalog = (
-                catalog_for_columns(base_catalog, configured["columns"])
+                catalog_for_columns(input_catalog, configured["columns"])
                 if configured["version"] or base_catalog.data.get("column_settings")
-                else base_catalog
+                else input_catalog
             )
             build_id = digest(
                 {"protocol": ASSEMBLY_VERSION, "sources": refs, "catalog": catalog.data}
@@ -631,10 +695,11 @@ def main():
     )
     for kind in SOURCES:
         parser.add_argument("--" + kind, type=Path, required=kind in REQUIRED_SOURCES)
+    parser.add_argument("--loans", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--catalog", type=Path)
     args = parser.parse_args()
-    sources = {k: getattr(args, k).read_bytes() for k in SOURCES if getattr(args, k)}
+    sources = {k: getattr(args, k).read_bytes() for k in (*SOURCES, "loans") if getattr(args, k)}
     try:
         result = assemble(sources, Catalog(args.catalog))
     except ValueError as exc:

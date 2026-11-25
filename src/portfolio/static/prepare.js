@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
-const titles = {applications:'Анкеты',loans:'Выдачи',monthly:'Срезы портфеля',overdue:'Просрочки',features:'Признаки',bki:'Признаки БКИ'};
-const hints = {applications:'Ключ application_id',loans:'Ключ loan_id; связь application_id',monthly:'Ключ loan_id + snapshot_date; DPD необязателен, итог — максимум двух источников',overdue:'Клиент, кредит, начало, окончание; пустое окончание — продолжается',features:'Ключ application_id; необязательно',bki:'Ключ application_id; необязательно'};
+const titles = {applications:'Заявки и выдачи',loans:'Кредитные факты',monthly:'Срезы портфеля',overdue:'Просрочки',features:'Признаки',bki:'Признаки БКИ'};
+const hints = {applications:'Одна строка на заявку. При decision=2 заполнены кредитные поля; иначе они пустые',loans:'Ключ loan_id; связь application_id',monthly:'Ключ loan_id + snapshot_date; DPD необязателен, итог — максимум двух источников',overdue:'Клиент, кредит, начало, окончание; пустое окончание — продолжается',features:'Ключ application_id; необязательно',bki:'Ключ application_id; необязательно'};
 let selected = null;
 let busy = false;
 let columnDraft = [];
@@ -18,7 +18,7 @@ async function refresh() {
  document.querySelector('#newBatch button').disabled=busy;
  const batch=data.batches.find(b=>b.id===selected);
  $('sources').replaceChildren();
- for(const [kind,title] of Object.entries(titles)){
+ for(const [kind,title] of Object.entries(data.sources)){
   const card=el('div');card.className='prep-source';card.append(el('h3',title),el('p',hints[kind]));
   const current=batch?.sources[kind];card.append(el('small',current?'Загружено: '+current.rows+' строк · '+current.columns.length+' полей':'Не загружен'));
   const input=el('input');input.type='file';input.accept='.csv';input.setAttribute('aria-label','Загрузить '+title);input.disabled=busy||!selected;
@@ -26,7 +26,7 @@ async function refresh() {
   const remove=el('button','Убрать из набора');remove.disabled=busy||!current;remove.onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind,{method:'DELETE'});$('status').textContent='Источник убран. Прежние сборки сохранены.';});
   card.append(input,remove);$('sources').append(card);
  }
- $('build').disabled=busy||!['applications','loans','monthly','overdue'].every(k=>batch?.sources[k]);
+ $('build').disabled=busy||!['applications','monthly','overdue'].every(k=>batch?.sources[k]);
  $('builds').replaceChildren();
  for(const build of batch?.builds||[]){
   const n=el('div');n.className='prep-result';const report=build.report;
@@ -67,7 +67,7 @@ async function renderColumns(batch) {
  const unitTitles={'':'Авто',number:'Число',ratio:'Доля',RUB:'Рубли',date:'Дата',category:'Категория'};
  for(const item of profile.columns){
   const setting=Object.fromEntries(['source','field','dtype','role','analytical_enabled','discovery_enabled','title','unit'].map(k=>[k,item[k]??null]));columnDraft.push(setting);columnInitial.set(item.source+"/"+item.field,JSON.stringify(setting));
-  const row=el('tr'),name=el('td');name.append(el('strong',titles[item.source]+' · '+item.field),el('small',item.role?'Роль: '+item.role:item.logical_name));row.append(name,el('td',item.present?'Пропуски: '+item.missing_count+' / '+item.row_count:'Нет в снимке'));
+  const row=el('tr'),name=el('td');name.append(el('strong',titles[item.source]+' · '+item.field),el('small',item.role?'Роль: '+item.role:item.logical_name));if(Object.keys(item.value_labels||{}).length)name.append(el('small',Object.entries(item.value_labels).map(([code,title])=>code+' — '+title).join('; ')));row.append(name,el('td',item.present?'Пропуски: '+item.missing_count+' / '+item.row_count:'Нет в снимке'));
   const role=el('select');role.setAttribute('aria-label','Роль '+item.source+'.'+item.field);
   const automatic=el('option','По имени / признак');automatic.value='';role.append(automatic);
   for(const [key,spec] of Object.entries(profile.roles?.[item.source]||{})){const o=el('option',spec.title+' ('+key+')');o.value=key;role.append(o);}role.value=item.role||'';role.disabled=busy;

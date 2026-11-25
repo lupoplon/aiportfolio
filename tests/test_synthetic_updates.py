@@ -233,14 +233,12 @@ def test_folder_distribution_and_help_downloads(tmp_path):
     try:
         with TestClient(create_app(app)) as client:
             assert client.get("/help/upload").status_code == 200
-            assert "DECISION" in client.get("/help/upload").text
+            assert "decision" in client.get("/help/upload").text
             for at in DATES:
                 for name in (
                     "applications.csv",
-                    "loans.csv",
                     "monthly.csv",
-                    "features.csv",
-                    "bki.csv",
+                    "overdue.csv",
                 ):
                     response = client.get(f"/api/demo-data/{at}/{name}")
                     assert response.status_code == 200

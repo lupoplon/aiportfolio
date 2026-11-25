@@ -188,10 +188,10 @@
         <div id="emptyState" class="panel empty">
           <div class="empty-mark">↗</div>
           <h2>Загрузите кредитный портфель</h2>
-          <p><a href="/prepare">Подготовка данных</a>: отдельные файлы анкет, выдач, срезов, просрочек, признаков и БКИ.</p>
+          <p><a href="/prepare">Подготовка данных</a>: единый файл заявок, выдач и признаков; отдельно срезы и просрочки.</p>
           <p>
             Для знакомства создайте пример командой <code>make data</code
-            ><br />и загрузите шесть CSV из <code>data/local/snapshots/2026-06-30</code> через «Подготовку данных».
+            ><br />и загрузите CSV из <code>data/local/snapshots/2026-06-30</code> через «Подготовку данных».
             Затем повторите для июля, августа и сентября.
             <a href="/help/upload" target="_blank" rel="noopener">Формат CSV и скачать примеры</a>.
           </p>
@@ -219,18 +219,29 @@
           </div>
         </section>
         <section class="panel" id="mvpOperations">
-          <div class="section-head"><h2>Исследование портфеля</h2></div>
-          <div class="mvp-toolbar">
-            <button id="refreshSnapshot">Обновить анализ</button>
-            <button data-operation="sample" disabled>Выборка кредитов</button>
-            <button data-operation="discover_segments" disabled>Плохие сочетания</button>
-            <button data-operation="consecutive_deterioration" disabled>Три ухудшения</button>
-            <button data-operation="early_warning" disabled>Ранние сигналы</button>
-            <button data-operation="partner_diagnostics" disabled>Партнёры</button>
-            <button id="showSavedSegments">Сохранённые сегменты</button>
-            <button id="showPinnedMonitors">Правила и алерты</button>
-          </div>
-          <p class="muted">Текущие фильтры и период сохраняются. Ранние сигналы — наблюдаемые показатели; прогноз MOB4 требует валидированной модели.</p>
+          <div class="section-head"><h2>Работа с текущим отбором</h2><button id="refreshSnapshot">Пересчитать на новых данных</button></div>
+          <p class="muted">Все действия используют выбранные выше фильтры и период. Партнёр — обычный разрез, как канал или скорбалл.</p>
+          <details><summary>Посмотреть договоры и сохранённые группы</summary><div class="mvp-toolbar">
+            <button data-operation="sample" disabled>Показать договоры</button>
+            <button id="showSavedSegments">Сохранённые группы</button><button id="showPinnedMonitors">Правила мониторинга</button>
+          </div></details>
+          <details><summary>Найти группы с повышенной просрочкой</summary>
+            <p>Выберите признаки и границы поиска. Поиск не запускается при простом выборе разреза.</p>
+            <div class="control-row"><label>Признаки<select id="discoveryFeatures" multiple size="4"></select></label>
+            <label>Границы скорбалла<input id="discoveryEdges" value="0, 500, 550, 700, 1000"></label>
+            <label>Минимум кредитов<input id="discoveryMin" type="number" min="200" value="200"></label>
+            <button id="runDiscovery">Найти группы</button></div>
+          </details>
+          <details><summary>Проверить последовательное ухудшение</summary>
+            <p>Проверка выбранных разрезов по четырём сопоставимым месячным точкам. Новые сегменты автоматически не добавляются.</p>
+            <label>Минимум кредитов в точке<input id="trendMin" type="number" min="1" value="200"></label><button id="runTrend">Проверить текущий отбор</button>
+          </details>
+          <details><summary>Проверить молодые выдачи</summary>
+            <p>Раннюю просрочку сравниваем с историей на том же возрасте кредита (MOB). Проверяем текущий отбор и выбранные разрезы. Прогноз поздней просрочки без проверенной модели не рассчитывается.</p>
+            <div class="control-row"><label>Ранний показатель<select id="earlyMetric"></select></label>
+            <label>Минимум кредитов<input id="earlyMin" type="number" min="1" value="200"></label>
+            <button id="runEarly">Сравнить с историей</button></div>
+          </details>
         </section>
         <section id="alertPanel" class="panel" hidden><h2>Сигналы мониторинга</h2><div id="alertCards"></div></section>
         <section id="extraPanel" class="panel" hidden>

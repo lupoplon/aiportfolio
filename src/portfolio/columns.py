@@ -63,13 +63,18 @@ def logical_name(source, field):
     safe = re.sub(r"[^A-Za-z0-9_]", "_", field)
     if safe != field:
         safe = safe[:60] + "_" + digest({"source": source, "field": field})[:8]
-    return source + "__" + safe
+    return safe if source == "applications" else source + "__" + safe
 
 
 def source_roles(source, catalog):
     if source in catalog.tables:
-        return {role: spec for role, spec in catalog.tables[source]["fields"].items()
-                if not spec.get("source") or spec["source"] == source}
+        roles = {role: spec for role, spec in catalog.tables[source]["fields"].items()
+                 if not spec.get("source")}
+        if source == "applications":
+            for role, spec in catalog.tables["loans"]["fields"].items():
+                if role not in roles and not spec.get("source"):
+                    roles[role] = spec
+        return roles
     roles = {
         "application_id": catalog.tables["applications"]["fields"]["application_id"],
         "as_of": {"name": "as_of", "type": "DATE", "required": False, "title": "Дата признака"},
@@ -141,7 +146,7 @@ def profile(sources, catalog, settings):
                 "role": role, "protected": protected, "present": present,
                 "missing_count": sum(v is None for v in values),
                 "distinct_count": len({v for v in values if v is not None}),
-                "row_count": len(rows),
+                "row_count": len(rows), "value_labels": (mapped or {}).get("value_labels", {}),
             })
     for key, setting in configured.items():
         if key[0] not in sources:

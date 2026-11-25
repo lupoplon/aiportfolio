@@ -414,3 +414,32 @@ def clean_overdue(tables, catalog, issues, quality):
         else:
             observed.append(row)
     tables["monthly"] = observed
+
+
+def clean_inline_features(rows, catalog, issues):
+    """Inline and separate feature sources obey the same point-in-time boundary."""
+    app_fields = catalog.tables["applications"]["fields"]
+    loan_fields = catalog.tables["loans"]["fields"]
+    protected = {spec["name"] for spec in app_fields.values() if spec["required"]}
+    protected.update(spec["name"] for role, spec in loan_fields.items() if role not in app_fields)
+    for row in rows:
+        at = date.fromisoformat(row[catalog.col("application_date", "applications")])
+        for timestamp, bureau in (("features_as_of", False), ("bki_as_of", True)):
+            if not row.get(timestamp):
+                continue
+            try:
+                future = date.fromisoformat(row[timestamp]) > at
+            except ValueError:
+                future = True
+            if not future:
+                continue
+            for field in row:
+                if field in protected or field in {"features_as_of", "bki_as_of"}:
+                    continue
+                if field.startswith("bki__") != bureau:
+                    continue
+                row[field] = None
+                issue(issues, "applications", getattr(row, "source_line", None),
+                      (row[catalog.col("application_id", "applications")],), field,
+                      "FUTURE_FEATURE", "NULL")
+    return rows

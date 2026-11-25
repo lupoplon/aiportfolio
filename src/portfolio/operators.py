@@ -374,13 +374,13 @@ def discover(engine, plan, request):
     }
 
 
-def default_predicates(engine, rows, plan=None):
+def default_predicates(engine, rows, plan=None, *, current_context=False):
     """Bounded explicit score bands; reuse accepted groups when supplied."""
     from .contracts import Group
 
     groups = (
         plan.groups
-        if plan and plan.groups
+        if plan and (plan.groups or current_context)
         else [
             Group(field=engine.c.col("channel")),
             Group(
@@ -453,7 +453,7 @@ def trend(engine, plan, request):
     origin = engine.c.col("origination_date")
     dates = sorted({month(r[origin]) for r in rows})[-4:]
     results = []
-    for predicate in default_predicates(engine, rows, plan):
+    for predicate in default_predicates(engine, rows, plan, current_context=request.group_scope == "current_context"):
         points = []
         for dt in dates:
             members = [r for r in rows if matches(r, predicate) and month(r[origin]) == dt]
@@ -528,7 +528,7 @@ def early_warning(engine, plan, request):
     cohorts = sorted({month(r[origin]) for r in young})[-3:]
     output = []
     for dt in cohorts:
-        for predicate in default_predicates(engine, young, plan):
+        for predicate in default_predicates(engine, young, plan, current_context=request.group_scope == "current_context"):
             a = [r for r in young if month(r[origin]) == dt and matches(r, predicate)]
             products = {r[product_key] for r in a}
             b = [

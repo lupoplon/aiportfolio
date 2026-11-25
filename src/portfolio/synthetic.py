@@ -216,8 +216,8 @@ def overdue_episodes(monthly):
     return episodes
 
 
-def source_snapshots(per_group=200, seed=42):
-    """Six separate parts; initial June snapshot has two years of vintages."""
+def source_snapshots(per_group=200, seed=42, *, separate_features=False):
+    """One application/credit/feature file plus monthly and overdue journals."""
     import hashlib
 
     from .preparation import encode_csv
@@ -271,19 +271,39 @@ def source_snapshots(per_group=200, seed=42):
             for row in tables[kind]:
                 for name in attributes:
                     row.pop(name, None)
+        by_application = {row["application_id"]: row for row in tables.pop("loans")}
+        tables["applications"] = [row | by_application.get(row["application_id"], {})
+                                  for row in tables["applications"]]
         files = {}
         for kind, rows in tables.items():
-            files[kind + ".csv"] = encode_csv(rows, list(rows[0]))
+            fields = list(dict.fromkeys(key for row in rows for key in row))
+            files[kind + ".csv"] = encode_csv(rows, fields)
         files["overdue.csv"] = encode_csv(
             episodes, ["customer_id", "loan_id", "overdue_start_date", "overdue_end_date"]
         )
-        files["features.csv"] = encode_csv(features, list(features[0]))
-        files["bki.csv"] = encode_csv(bki, list(bki[0]))
+        if separate_features:
+            files["features.csv"] = encode_csv(features, list(features[0]))
+            files["bki.csv"] = encode_csv(bki, list(bki[0]))
+        else:
+            by_feature = {row["application_id"]: row for row in features}
+            by_bki = {row["application_id"]: row for row in bki}
+            combined = []
+            for application in tables["applications"]:
+                key = application["application_id"]
+                feature = by_feature[key]
+                bureau = by_bki.get(key, {})
+                combined.append(application | {name: value for name, value in feature.items()
+                                               if name not in {"application_id", "as_of"}}
+                                | {"features_as_of": feature["as_of"], "bki_as_of": bureau.get("as_of")}
+                                | {"bki__" + name: value for name, value in bureau.items()
+                                   if name not in {"application_id", "as_of"}})
+            fields = list(dict.fromkeys(name for row in combined for name in row))
+            files["applications.csv"] = encode_csv(combined, fields)
         result[at] = files
     return result
 
 
-def write_demo(output, per_group=200, seed=42):
+def write_demo(output, per_group=200, seed=42, *, separate_features=False):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     manifest = {
@@ -293,17 +313,20 @@ def write_demo(output, per_group=200, seed=42):
         "product": "cash",
         "snapshots": [],
     }
-    for as_of, files in source_snapshots(per_group, seed).items():
+    for as_of, files in source_snapshots(per_group, seed, separate_features=separate_features).items():
         folder = output / as_of
         folder.mkdir(parents=True, exist_ok=True)
         counts = {}
+        for stale in ("loans.csv", "features.csv", "bki.csv"):
+            if stale not in files:
+                (folder / stale).unlink(missing_ok=True)
         for name, content in files.items():
             (folder / name).write_bytes(content)
             counts[name[:-4]] = len(list(csv.DictReader(io.StringIO(content.decode()))))
         manifest["snapshots"].append({"folder": as_of, "as_of": as_of, "rows": counts})
         (folder / "README.md").write_text(
             "# Синтетика на " + as_of + "\n\n"
-            "Создайте набор в /prepare и загрузите шесть одноимённых CSV из этой папки.\n"
+            "Создайте набор в /prepare и загрузите все CSV из этой папки.\n"
             "Это полная история на дату, не только изменения за месяц.\n"
             "Соберите витрину, затем передайте её в анализ.\n"
             "Строк: " + ", ".join(k + "=" + str(v) for k, v in counts.items()) + ".\n"
@@ -327,8 +350,9 @@ def main():
     parser.add_argument("--output", default="data/local/snapshots")
     parser.add_argument("--per-group", type=int, default=200)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--separate-features", action="store_true", help="Вынести обычные и БКИ-признаки в два необязательных файла")
     args = parser.parse_args()
-    path = write_demo(args.output, args.per_group, args.seed)
+    path = write_demo(args.output, args.per_group, args.seed, separate_features=args.separate_features)
     print("Готово:", path)
     print(
         "Откройте /prepare. Загружайте CSV из папок снимков по порядку: июнь → июль → август → сентябрь."

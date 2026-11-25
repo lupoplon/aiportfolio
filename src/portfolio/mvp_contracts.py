@@ -42,6 +42,7 @@ class DiscoveryRequest(ScopedRequest):
 
 class TrendRequest(ScopedRequest):
     kind: Literal["consecutive_deterioration"]
+    group_scope: Literal["registered_defaults", "current_context"] = "registered_defaults"
     metric: str | None = None
     min_n: int = Field(default=200, ge=1)
     min_delta: float = Field(default=0, ge=0)
@@ -49,6 +50,7 @@ class TrendRequest(ScopedRequest):
 
 class EarlyRequest(ScopedRequest):
     kind: Literal["early_warning"]
+    group_scope: Literal["registered_defaults", "current_context"] = "registered_defaults"
     metric: str = "first_payment_delay"
     current_mob: int = Field(default=1, ge=1, le=3)
     min_n: int = Field(default=200, ge=1)

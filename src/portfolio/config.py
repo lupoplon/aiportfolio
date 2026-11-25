@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from copy import deepcopy
 from pathlib import Path
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -46,10 +47,33 @@ class Catalog:
     def dimensions(self) -> list[str]:
         return [self.col(role) for role in self.data["dimensions"]]
 
+    def metric_title(self, name):
+        spec = self.metrics[name]
+        if spec["family"] == "application":
+            if spec["op"] == "count" and spec["title"] == "Заявки":
+                return "Количество заявок"
+            if spec["op"] == "approval_ratio" and spec["title"] == "Approval rate":
+                return "Доля одобренных заявок"
+        return spec["title"]
+
     def public(self) -> dict:
+        tables = deepcopy(self.tables)
+        defaults = Catalog().data
+        for table_role, table in tables.items():
+            for role, spec in table["fields"].items():
+                labels = defaults["tables"].get(table_role, {}).get("fields", {}).get(role, {}).get("value_labels")
+                if labels and "value_labels" not in spec:
+                    if table_role == "monthly" and role == "status":
+                        labels = {self.data[key]: labels[defaults[key]] for key in ("active_status", "closed_status")}
+                    spec["value_labels"] = labels
+        metrics = {key: dict(spec) for key, spec in self.metrics.items()}
+        for name, spec in metrics.items():
+            title = self.metric_title(name)
+            if title != spec["title"]:
+                spec.update(title=title, selection_label=title)
         return {
-            "tables": self.tables,
-            "metrics": self.metrics,
+            "tables": tables,
+            "metrics": metrics,
             "views": self.data.get("views", {}),
             "dimensions": self.dimensions(),
             "default_buckets": {
@@ -61,5 +85,5 @@ class Catalog:
                 "active": self.data["active_status"],
                 "closed": self.data["closed_status"],
             },
-            "decision": {"0": "отказ", "1": "одобрено без выдачи", "2": "выдано"},
+            "decision": tables["applications"]["fields"]["decision"].get("value_labels", {}),
         }

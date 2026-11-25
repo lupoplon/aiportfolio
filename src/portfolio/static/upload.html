@@ -1,25 +1,20 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Формат загрузки · Портфель</title><link rel="stylesheet" href="/static/app.css"></head>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Формат загрузки · Портфель</title><link rel="stylesheet" href="/static/app.css"></head>
 <body><header><a class="brand" href="/">← Портфель</a><a href="/prepare">Подготовка данных</a></header>
 <main class="upload-help"><section class="panel"><h1>Какие данные загружать</h1>
-<p>Создайте набор в «Подготовке данных» и загрузите отдельные CSV. Кодировка UTF-8, разделитель запятая, точка с запятой или табуляция. Даты YYYY-MM-DD, суммы в рублях.</p>
-<ul><li>applications.csv: application_id, customer_id, application_date, DECISION (0 — отказ, 1 — одобрение без выдачи, 2 — выдано), product.</li>
-<li>loans.csv: loan_id, application_id, origination_date, original_principal_amount, interest_rate, original_term_months. customer_id и product можно взять из анкеты.</li>
-<li>monthly.csv: loan_id, snapshot_date, principal_balance, status. Срезы на конец месяца; days_past_due необязателен, итог — максимум monthly и журнала; нужна полная история с выдачи до покрытия или закрытия.</li>
-<li>overdue.csv: customer_id, loan_id, overdue_start_date, overdue_end_date. Окончание пустое — период открыт. Файл обязателен; если просрочек нет, оставьте только заголовки.</li>
-<li>features.csv и bki.csv: application_id и колонки признаков. Эти файлы необязательны.</li></ul>
-<p>Первый день просрочки — 1, второй — 2. Начало и окончание включаются. Длительность завершённого периода = окончание − начало + 1. В день после окончания компонент журнала DPD=0. Для открытого периода на историческую дату считаем до даты среза.</p>
-<p>Пустое поле не равно нулю. Дефектные основные строки исключаются с журналом причин; ошибки признаков становятся пропусками. В monthly выбирается целая строка с максимальным исходным DPD; неопределённые таргеты не заменяются нулём.</p>
-<p>Итоговый DPD=max(monthly, overdue); журнал обязателен. ZIP на вход не принимается. После загрузки частей нажмите «Собрать витрину», проверьте результат и «Передать в анализ и обновить мониторинги».</p>
-<p>После загрузки экран «Колонки» позволяет сопоставить системные роли, выбрать типы/единицы новых признаков и включить анализ. Поиск разрешается отдельно. Сохраните настройки, затем соберите и явно опубликуйте новую версию. Прежние снимки/результаты сохраняются.</p>
-</section><section class="panel"><h2>Синтетика: июнь → июль → август → сентябрь 2026</h2>
-<p>make data создаёт папки data/local/snapshots/{дата}, без архивов. Загрузите шесть CSV из одной папки.</p><div id="sourceExamples"></div>
-<p><a href="/api/demo-data/SYNTHETIC_WALKTHROUGH.md">Сценарий и ожидаемые аномалии</a> · <a href="/api/demo-data/UPLOAD_FORMAT.md">Описание формата</a></p>
-</section></main><script>
-for (const at of ['2026-06-30','2026-07-31','2026-08-31','2026-09-30']) {
- const p=document.createElement('p');p.append(document.createTextNode(at+': '));
- for(const name of ['applications.csv','loans.csv','monthly.csv','overdue.csv','features.csv','bki.csv']){
- const a=document.createElement('a');a.href='/api/demo-data/'+at+'/'+name;a.textContent=name;p.append(a,document.createTextNode(' · '));}
- document.getElementById('sourceExamples').append(p);}
+<p>Основной вариант — три файла. Все стандартные имена lower_snake_case. CSV UTF-8, запятая/точка с запятой/табуляция, даты YYYY-MM-DD, суммы в рублях.</p>
+<ul><li><strong>applications.csv</strong>: одна строка на заявку. application_id, customer_id, application_date, decision, product. При decision=2 заполнены loan_id, origination_date, original_principal_amount, interest_rate, original_term_months; при 0/1 кредитные поля пустые. Отдельного файла выдач не требуется.</li>
+<li>В тот же файл можно включить все обычные и БКИ-признаки. Внутренний score и bki__score — разные поля. Если переданы features_as_of / bki_as_of, их даты проверяются относительно заявки. Новые поля появятся в «Колонках» для выбора типов и использования.</li>
+<li><strong>monthly.csv</strong>: loan_id, snapshot_date, principal_balance, status; days_past_due необязателен. Срезы на конец месяца с выдачи до покрытия или закрытия.</li>
+<li><strong>overdue.csv</strong>: customer_id, loan_id, overdue_start_date, overdue_end_date. Файл обязателен; если просрочек нет, оставьте заголовки без строк.</li></ul>
+<h2>Расшифровки кодов</h2><p>Тип, назначение, единицы и словарь — метаданные каждого поля в каталоге. Они видны и в настройке колонок.</p><div id="codeDictionaries"></div>
+<p>Необязательный раздельный вариант: features.csv и bki.csv содержат application_id, as_of при наличии и признаки. Различающиеся значения одного признака не выбираются произвольно: конфликт записывается в журнал, значение становится пропуском.</p>
+<p>В первый день просрочки DPD=1. Обе границы включаются; пустое окончание — открытый период. Для исторического расчёта используем дату среза. Итоговый DPD=max(monthly, overdue): monthly90 сохраняется и без календарного эпизода.</p>
+<p>Ошибочные основные факты исключаются с журналом, ошибки признаков становятся пропусками. Корректная заявка сохраняется при исключении кредитной части. Витрина содержит и невыданные заявки. Пропуски не заменяются нулевым риском.</p>
+<p>Создайте набор, загрузите файлы, проверьте колонки, соберите и явно опубликуйте новую версию. До публикации текущий анализ не меняется, старые результаты сохраняются. ZIP не принимается.</p>
+</section><section class="panel"><h2>Синтетика: июнь → июль → август → сентябрь 2026</h2><p>make data создаёт папки data/local/snapshots/{дата} без архивов. Загружайте три CSV из одной папки.</p><div id="sourceExamples"></div>
+<p><a href="/api/demo-data/SYNTHETIC_WALKTHROUGH.md">Сценарий и ожидаемые аномалии</a> · <a href="/api/demo-data/UPLOAD_FORMAT.md">Полное описание формата</a></p></section></main>
+<script>
+fetch('/api/catalog').then(r=>r.json()).then(c=>{for(const [role,table] of Object.entries(c.tables))for(const field of Object.values(table.fields)){if(!field.value_labels)continue;const p=document.createElement('p');p.textContent=field.name+' ('+field.title+'): '+Object.entries(field.value_labels).map(([code,title])=>code+' — '+title).join('; ');document.getElementById('codeDictionaries').append(p);}});
+for(const at of ['2026-06-30','2026-07-31','2026-08-31','2026-09-30']){const p=document.createElement('p');p.append(document.createTextNode(at+': '));for(const name of ['applications.csv','monthly.csv','overdue.csv']){const a=document.createElement('a');a.href='/api/demo-data/'+at+'/'+name;a.textContent=name;p.append(a,document.createTextNode(' · '));}document.getElementById('sourceExamples').append(p);}
 </script></body></html>

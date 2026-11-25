@@ -100,7 +100,7 @@ def bundles(catalog=None, count=360, seed=42):
             )
         )
 
-    # Transform all physical names through the catalog, including renamed DECISION.
+    # Transform all physical names through the catalog, including renamed decision.
     def mapped(role, rows):
         return [{c.col(k, role): v for k, v in row.items()} for row in rows]
 

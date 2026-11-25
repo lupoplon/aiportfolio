@@ -319,16 +319,21 @@ class Engine:
         return result | {"value": value}
 
     def run(self, plan: Plan) -> dict:
-        if any(self.c.metrics.get(mid, {}).get("family") == "application" for mid in plan.metrics):
-            from .application_metrics import run
-
-            return run(self, plan)
         self.validate(plan)
         self._load()
         selected = self.selected(plan)
         c = self.c
+        has_applications = any(c.metrics[mid]["family"] == "application" for mid in plan.metrics)
+        has_loans = any(c.metrics[mid]["family"] != "application" for mid in plan.metrics) or bool(plan.statistics)
+        application_date = c.col("application_date", "applications")
+        applications = []
+        if has_applications:
+            from .application_metrics import select
+
+            applications = select(self, plan)
         all_dates = sorted(
-            {month(r[c.col("origination_date")]) for r in selected}
+            ({month(r[c.col("origination_date")]) for r in selected} if has_loans else set())
+            | {month(r[application_date]) for r in applications}
             if plan.view in {"vintage", "segments"}
             else ({dt for history in self.history.values() for dt in history} | {
                 month(item["observation_date"])
@@ -360,7 +365,7 @@ class Engine:
         columns = [
             {
                 "id": "period",
-                "title": "Месяц выдачи" if plan.view == "vintage" else "Отчётный месяц",
+                "title": ("Месяц заявки / выдачи" if has_applications and has_loans else "Месяц заявки" if has_applications else "Месяц выдачи") if plan.view == "vintage" else "Отчётный месяц",
                 "unit": "date",
             }
         ]
@@ -371,13 +376,14 @@ class Engine:
             for g in plan.groups
         ]
         columns += [
-            {"id": mid, "title": spec["title"], "unit": spec["unit"]} for mid, spec in metric_specs
+            {"id": mid, "title": c.metric_title(mid), "unit": spec["unit"]} for mid, spec in metric_specs
         ]
         columns += [
             {"id": key, "title": f"{s.op}({s.field})", "unit": "number"}
             for key, s in statistic_specs
         ]
         buckets, populations = {}, {}
+        application_buckets, application_populations = {}, {}
 
         def unique_label(base, occupied):
             label, number = base, 1
@@ -388,7 +394,7 @@ class Engine:
 
         self.null_labels, self.residual_labels = {}, {}
         for group in plan.groups:
-            occupied = {str(r[group.field]) for r in selected if r.get(group.field) is not None}
+            occupied = {str(r[group.field]) for r in [*selected, *applications] if r.get(group.field) is not None}
             occupied.update(b.label for b in group.bands)
             self.null_labels[group.field] = unique_label("Unknown", occupied)
             occupied.add(self.null_labels[group.field])
@@ -402,6 +408,18 @@ class Engine:
                 else [r for r in selected if month(r[c.col("origination_date")]) <= at]
             )
             populations[at] = population
+            app_population = (
+                [r for r in applications if month(r[application_date]) == at]
+                if plan.view != "segments" else
+                [r for r in applications
+                 if (not plan.period_from or month(r[application_date]) >= month(plan.period_from))
+                 and (not plan.period_to or month(r[application_date]) <= month(plan.period_to))]
+            )
+            application_populations[at] = app_population
+            for application in app_population:
+                key = (at, tuple(self._label(application, g) for g in plan.groups))
+                application_buckets.setdefault(key, []).append(application)
+                buckets.setdefault(key, [])
             grouped = defaultdict(list)
             for loan in population:
                 grouped[tuple(self._label(loan, g) for g in plan.groups)].append(loan)
@@ -410,8 +428,12 @@ class Engine:
             for group_key, loans in grouped.items():
                 buckets[(at, group_key)] = loans
 
-        def calculate(at, key, loans):
-            evidence = {mid: self.measure(loans, spec, at, plan) for mid, spec in metric_specs}
+        def calculate(at, key, loans, app_members=None):
+            from .application_metrics import measure as measure_applications
+
+            app_members = application_buckets.get((at, key), []) if app_members is None else app_members
+            evidence = {mid: measure_applications(app_members, spec, c) if spec["family"] == "application"
+                        else self.measure(loans, spec, at, plan) for mid, spec in metric_specs}
             evidence.update(
                 {mid: self.statistic(loans, s.field, s.op, s.q) for mid, s in statistic_specs}
             )
@@ -419,7 +441,7 @@ class Engine:
                 "period": at,
                 **{g.field: value for g, value in zip(plan.groups, key)},
                 **{mid: e["value"] for mid, e in evidence.items()},
-                "_sample": len(loans),
+                "_sample": len(app_members) if has_applications and not has_loans else len(loans),
                 "_evidence": evidence,
             }
             return row
@@ -465,6 +487,7 @@ class Engine:
             membership = sorted(scores, key=lambda key: (-scores[key], key))[: plan.top_n]
             has_other = any(key not in membership for _, key in buckets)
             combined = defaultdict(list)
+            combined_applications = defaultdict(list)
             collapsed_key = tuple("Other" for _ in plan.groups)
             existing_keys = {key for _, key in buckets}
             number = 1
@@ -472,8 +495,10 @@ class Engine:
                 collapsed_key = tuple(f"Other [{number}]" for _ in plan.groups)
                 number += 1
             for (at, key), loans in buckets.items():
-                combined[(at, key if key in membership else collapsed_key)].extend(loans)
-            computed = {key: calculate(*key, loans) for key, loans in combined.items()}
+                target = (at, key if key in membership else collapsed_key)
+                combined[target].extend(loans)
+                combined_applications[target].extend(application_buckets.get((at, key), []))
+            computed = {key: calculate(*key, loans, combined_applications[key]) for key, loans in combined.items()}
         rows = []
         for (at, key), row in sorted(computed.items()):
             if plan.mature_only and any(
@@ -481,7 +506,7 @@ class Engine:
             ):
                 continue
             if plan.contribution and plan.groups:
-                baseline = calculate(at, (), populations[at])
+                baseline = calculate(at, (), populations[at], application_populations[at])
                 for mid, spec in metric_specs:
                     if spec["family"] == "stat":
                         continue
