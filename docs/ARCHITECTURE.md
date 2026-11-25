@@ -17,6 +17,7 @@ Engine + зарегистрированные операторы → неизм�
 | Модуль в src/portfolio | Назначение |
 | --- | --- |
 | contracts.py, mvp_contracts.py | Фактические typed планы/действия |
+| definitions.py, static/configure.* | Черновики/предпросмотры/публикации и явное применение определений |
 | config.py, resources/catalog.json | Поля/маппинг, единицы, определения и версии метрик |
 | preparation.py, overdue.py, static/prepare.* | Отдельные источники, сборка, журнал просрочки; нынешняя строгая подготовка |
 | data.py | SQLite-факты, проверки и импорт |

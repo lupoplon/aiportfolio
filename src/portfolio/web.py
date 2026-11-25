@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .analysis_tools import AnalysisToolCall
 from .columns import ColumnSettings
 from .contracts import Plan
+from .definitions import ApplyInput, DefinitionDraft, PreviewInput, PublishInput
 
 
 class Message(BaseModel):
@@ -175,6 +176,30 @@ def create_app(service):
     def preparation_publish(build_id: str):
         with service.repo.lock:
             return service.publish_preparation(build_id)
+
+    @app.get("/configure")
+    def configuration_page():
+        return FileResponse(static / "configure.html")
+
+    @app.get("/api/definitions")
+    def definitions():
+        return service.definitions.catalog()
+
+    @app.post("/api/definitions/drafts")
+    def definition_draft(payload: DefinitionDraft):
+        return service.definitions.create(payload)
+
+    @app.post("/api/definitions/drafts/{identifier}/preview")
+    def definition_preview(identifier: str, payload: PreviewInput):
+        return JSONResponse(service.definitions.preview(identifier, payload))
+
+    @app.post("/api/definitions/drafts/{identifier}/publish")
+    def definition_publish(identifier: str, payload: PublishInput):
+        return service.definitions.publish(identifier, payload)
+
+    @app.post("/api/definitions/versions/{identifier}/apply")
+    def definition_apply(identifier: str, payload: ApplyInput):
+        return service.definitions.apply(identifier, payload)
 
     @app.get("/api/status")
     def status():

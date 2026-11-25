@@ -67,6 +67,9 @@ class Application:
         from .preparation import Preparation
 
         self.preparation = Preparation(repo)
+        from .definitions import Definitions
+
+        self.definitions = Definitions(self)
 
     def trace(self, value):
         self.repo.db.execute(
