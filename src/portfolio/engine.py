@@ -50,10 +50,13 @@ class Engine:
         """Available UI choices come from source facts and configured field types."""
         loans = self._rows("loans")
         snapshots = self.repo.records("monthly")
+        from .application_metrics import select
+
+        applications = select(self, Plan(), loans=loans)
         fields = {}
         for name in self.c.dimensions():
             _, spec = self.c.field(name)
-            values = {row.get(name) for row in loans}
+            values = {row.get(name) for row in [*loans, *applications]}
             known = [value for value in values if value is not None]
             item = {"type": spec["type"], "present": spec.get("present", True)}
             if spec["type"] == "TEXT":
@@ -66,7 +69,8 @@ class Engine:
             fields[name] = item
         return {
             "months": {
-                "vintage": sorted({month(row[self.c.col("origination_date")]) for row in loans}),
+                "vintage": sorted({month(row[self.c.col("origination_date")]) for row in loans}
+                                  | {month(row[self.c.col("application_date", "applications")]) for row in applications}),
                 "calendar": sorted(
                     {month(row[self.c.col("snapshot_date", "monthly")]) for row in snapshots}
                 ),

@@ -10,14 +10,14 @@ def measure(members, spec, catalog):
             "status": "AVAILABLE" if n else "NO_OBSERVATIONS", "component": numerator}
 
 
-def select(engine, plan):
+def select(engine, plan, *, loans=None):
     """Attach the optional, unambiguous credit projection without repeating requests."""
     from collections import defaultdict
     from .engine import condition_matches
 
     catalog = engine.c
     credits = defaultdict(list)
-    for loan in engine.loans:
+    for loan in engine.loans if loans is None else loans:
         credits[loan[catalog.col("application_id")]].append(loan)
     application_names = {spec["name"] for spec in catalog.tables["applications"]["fields"].values()}
     selected = []

@@ -421,6 +421,7 @@ function renderPlan() {
   }
   $("filterCount").textContent = plan.filters.length || "";
   renderFilterEditor();
+  populateRiskActions();
   suggestMonitorName();
 }
 function accept(result) {
@@ -566,7 +567,7 @@ function renderAnalysis() {
       ? "Сегменты · окно выдач"
       : plan.view === "calendar"
         ? "Отчётный месяц"
-        : "Месяц выдачи") +
+        : (analysis.columns.find(c=>c.id==="period")?.title || "Месяц выдачи")) +
     " · " +
     (plan.filters.length
       ? plan.filters
@@ -2221,7 +2222,7 @@ function renderOperator(kind, data) {
   const target=$('extraContent');target.replaceChildren();
   if(data.as_of) target.append(node('p','Данные на '+data.as_of,'muted'));
   if(data.rows?.some(r=>r.predicate)) target.append(node('p','Условия строк дополняют выбранные фильтры. Размер базы и сравнение показаны в таблице.','muted'));
-  if (data.warnings) data.warnings.forEach(w=>target.append(node('p',w.includes('FD is observed')?'FD — наблюдаемая задержка на MOB1. Незрелый NPL@4MOB не заменяется прогнозом.':w.includes('Association')?'Сегменты могут пересекаться; их вклад нельзя просто складывать. Связь не доказывает причину.':w,'muted')));
+  if (data.warnings) data.warnings.forEach(w=>target.append(node('p',w.includes('FD is observed')?'FD — наблюдаемая задержка на MOB1. Незрелый NPL@4MOB не заменяется прогнозом.':w.includes('Association')?'Сегменты могут пересекаться; их вклад нельзя просто складывать. Связь не доказывает причину.':w.includes('Monotonic')?'Последовательное изменение описывает наблюдения, но само по себе не доказывает причину.':w.includes('Impact is excess')?'Вклад показывает превышение суммы просрочки, а не прогноз будущих потерь.':w,'muted')));
   if (data.forecast_status) target.append(node('p','Прогноз NPL@4MOB: '+(data.forecast_status==='unavailable'?'недоступен — валидированная модель не подключена':data.forecast_status))); 
   if (kind==='sample') target.append(node('p','Показано '+data.returned_count+' из '+data.eligible_count+' подходящих договоров.'));
   const rows=data.rows||(data.evidence?[{metric:data.metric,observed_value:data.evidence.value,sample_n:data.evidence.sample,availability:data.status}]:[]);
@@ -2229,8 +2230,8 @@ function renderOperator(kind, data) {
   else {
     const columns = {
       discover_segments:[['segment_label','Условия группы'],['metric_value','Риск','ratio'],['benchmark','Сопоставимая база','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['comparison_n','В сравнении','count'],['excess_bad_exposure','Избыточная плохая экспозиция','RUB']],
-      consecutive_deterioration:[['segment_ref','Сегмент'],['months','Месяцы'],['measurements','Четыре значения'],['transitions','Три изменения'],['samples','n по месяцам'],['trend','Ухудшение подряд']],
-      early_warning:[['cohort','Винтаж'],['segment_ref','Сегмент'],['current_mob','MOB','count'],['observed','Ранняя просрочка','ratio'],['reference_value','История на том же MOB','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['mature_metric','NPL30@4MOB']],
+      consecutive_deterioration:[['segment_label','Условия группы'],['months','Месяцы'],['measurements','Четыре значения'],['transitions','Три изменения'],['samples','n по месяцам'],['trend','Ухудшение подряд']],
+      early_warning:[['cohort','Винтаж'],['segment_label','Условия группы'],['current_mob','MOB','count'],['observed','Ранняя просрочка','ratio'],['reference_value','История на том же MOB','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['mature_metric','NPL30@4MOB']],
       partner_diagnostics:[['partner_id','Партнёр'],['applications','Заявки','count'],['approval_rate','Одобрение','ratio'],['loans','Зрелые выдачи','count'],['risk_value','Зрелый риск','ratio'],['volume_delta','Δ выдач','count'],['risk_delta','Δ риска','percentage_points'],['economy','Экономика']],
       economic_availability:[['metric','Метрика'],['availability','Доступность'],['dependencies','Необходимые данные']],
       monitor_rule:data.evidence?[['metric','Метрика'],['observed_value','Значение','ratio'],['sample_n','Наблюдений','count'],['availability','Состояние']]:[['name','Название'],['metric','Метрика'],['rule_type','Условие'],['availability','Статус']]
@@ -2274,7 +2275,7 @@ function renderOperator(kind, data) {
           };block.append(b);
         }
         const monitor=node('button','Черновик мониторинга');monitor.onclick=async()=>{
-          try {await portfolioAction({kind:'monitor_rule',action:'draft',name:row.segment_ref||row.partner_id||'Наблюдение',metric:data.metric,predicate:row.predicate,rule_type:kind==='consecutive_deterioration'?'consecutive_deterioration':'threshold'});}catch(e){notify(e.message);}
+          try {await portfolioAction({kind:'monitor_rule',action:'draft',name:('Наблюдение: '+groupLabel(row)).slice(0,100),metric:data.metric,predicate:row.predicate,rule_type:kind==='consecutive_deterioration'?'consecutive_deterioration':'threshold'});}catch(e){notify(e.message);}
         };block.append(monitor);
       }
       if(block.querySelector('button'))target.append(block);
@@ -2317,28 +2318,43 @@ async function loadPortfolioAlerts() {
     };card.append(open);target.append(card);
   }
 }
+function populateRiskActions() {
+  if(!catalog||!plan)return;
+  const eligible=plan.metrics.filter(id=>catalog.metrics[id]?.family==='point'&&catalog.metrics[id]?.op==='ratio');
+  for(const [selectId,buttonId] of [['discoveryMetric','runDiscovery'],['trendMetric','runTrend']]) {
+    const select=$(selectId);if(!select)continue;
+    const previous=select.value;select.replaceChildren();
+    for(const id of eligible)select.add(new Option(catalog.metrics[id].title,id));
+    if(!eligible.length)select.add(new Option('Выберите выше NPL-метрику на MOB',''));
+    if(eligible.includes(previous))select.value=previous;
+    $(buttonId).disabled=!eligible.length;
+  }
+}
 function populateContextActions() {
   const early=$('earlyMetric'), features=$('discoveryFeatures');
   if(!catalog||!early||!features)return;
+  const priorEarly=early.value, priorFeatures=[...features.selectedOptions].map(o=>o.value), populated=features.dataset.populated==='true';
   early.replaceChildren();features.replaceChildren();
   for(const [id,spec] of Object.entries(catalog.metrics)) {
     if(spec.family==='point'&&spec.op==='ratio'&&spec.horizon>=1&&spec.horizon<=3)early.add(new Option(spec.title+' · MOB'+spec.horizon,id));
   }
-  if([...early.options].some(o=>o.value==='first_payment_delay'))early.value='first_payment_delay';
+  if([...early.options].some(o=>o.value===priorEarly))early.value=priorEarly;else if([...early.options].some(o=>o.value==='first_payment_delay'))early.value='first_payment_delay';
   for(const field of catalog.dimensions) {
     const entry=Object.entries(catalog.tables.loans.fields).find(([,spec])=>spec.name===field);
     if(!entry)continue;
     const [role,spec]=entry;
     if(spec.present===false||!(spec.discovery_enabled??['channel','score','product','new_repeat','region','partner_id'].includes(role)))continue;
-    const option=new Option(spec.title||field,field);option.selected=['channel','score'].includes(role);features.add(option);
+    const option=new Option(spec.title||field,field);option.selected=populated?priorFeatures.includes(field):['channel','score'].includes(role);features.add(option);
   }
+  features.dataset.populated='true';
+  populateRiskActions();
 }
 async function contextAction(button, request) {
-  button.disabled=true;try{await portfolioAction(request);}catch(error){notify(error.message);}finally{button.disabled=false;}
+  button.disabled=true;try{await portfolioAction(request);}catch(error){notify(error.message);}finally{button.disabled=false;populateRiskActions();}
 }
 $('runEarly').onclick=()=>{const metric=$('earlyMetric').value;contextAction($('runEarly'),{kind:'early_warning',metric,current_mob:catalog.metrics[metric].horizon,group_scope:'current_context',min_n:Number($('earlyMin').value)});};
-$('runTrend').onclick=()=>contextAction($('runTrend'),{kind:'consecutive_deterioration',group_scope:'current_context',min_n:Number($('trendMin').value)});
-$('runDiscovery').onclick=()=>contextAction($('runDiscovery'),{kind:'discover_segments',features:[...$('discoveryFeatures').selectedOptions].map(o=>o.value),score_edges:$('discoveryEdges').value.split(',').map(v=>Number(v.trim())),min_n:Number($('discoveryMin').value)});
+$('runTrend').onclick=()=>contextAction($('runTrend'),{kind:'consecutive_deterioration',metric:$('trendMetric').value,group_scope:'current_context',min_n:Number($('trendMin').value)});
+$('runDiscovery').onclick=()=>contextAction($('runDiscovery'),{kind:'discover_segments',metric:$('discoveryMetric').value,features:[...$('discoveryFeatures').selectedOptions].map(o=>o.value),score_edges:$('discoveryEdges').value.split(',').map(v=>Number(v.trim())),min_n:Number($('discoveryMin').value)});
 document.querySelectorAll('[data-operation]').forEach(b=>b.onclick=()=>{
   b.disabled=true;portfolioAction({kind:b.dataset.operation}).catch(e=>notify(e.message)).finally(()=>b.disabled=false);
 });

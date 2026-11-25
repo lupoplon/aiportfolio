@@ -15,7 +15,7 @@ from pathlib import Path
 from .cleaning import (
     issue,
     clean_auxiliary, clean_inline_features, clean_monthly, clean_overdue, clean_primary, complete_history_masks,
-    SourceRow, deduplicate, retain_linked_facts,
+    POLICY_VERSION, SourceRow, decision_code, deduplicate, retain_linked_facts,
 )
 from .columns import ColumnSetting, ColumnSettings, bind_columns, catalog_for_columns, profile, source_roles
 from .config import Catalog
@@ -32,7 +32,7 @@ SOURCES = {
 }
 CORE = ("applications", "loans", "monthly")
 REQUIRED_SOURCES = ("applications", "monthly", "overdue")
-ASSEMBLY_VERSION = 5
+ASSEMBLY_VERSION = 6
 
 
 def source_catalog(catalog):
@@ -159,6 +159,7 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
         raise ValueError("FIELD_ABSENT: не загружены " + ", ".join(sorted(missing)))
     report = {
         "status": "READY",
+        "cleaning_policy_version": POLICY_VERSION,
         "issues": [],
         "quality": {"status": "COMPLETE", "excluded_observations": []},
         "duplicates": {},
@@ -206,7 +207,7 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
         projected = [SourceRow({field: row.get(field) for field in credit_fields},
                                line=getattr(row, "source_line", None))
                      for row in tables["applications"]
-                     if row.get(catalog.col("decision", "applications")) == "2"]
+                     if decision_code(row.get(catalog.col("decision", "applications"))) == 2]
         tables["loans"], credit_duplicates = deduplicate(
             projected, [catalog.col("loan_id")], "loans", report["issues"], report["quality"],
         )
@@ -390,8 +391,10 @@ def assemble(sources: dict[str, bytes], catalog: Catalog):
                 item["source"] = "applications"
         report["source_grain"] = "one_application_optional_loan"
         registered = {spec["name"] for table in catalog.tables.values() for spec in table["fields"].values()}
+        mapped_fields = {item["field"] for item in catalog.data.get("column_settings", [])
+                         if item["source"] == "applications" and item.get("role")}
         report["unregistered_features"] = sorted(set(report["unregistered_features"]) |
-            (set(report["sources"]["applications"]["columns"]) - registered))
+            (set(report["sources"]["applications"]["columns"]) - registered - mapped_fields))
     components = report["overdue"]["components"]
     issues = report["issues"]
     artifacts = {
@@ -570,7 +573,14 @@ class Preparation:
                 if expected is not None and setting.dtype != expected["type"]:
                     raise ValueError("Тип системного поля задаётся зарегистрированной ролью")
                 item.update(setting.model_dump())
+            converted = any(setting.source == "applications" and
+                            available[(setting.source, setting.field)]["role"] == "loan_id"
+                            for setting in request.columns)
+            if converted:
+                available = {key: item for key, item in available.items() if item["source"] != "loans"}
             catalog_for_columns(self.repo.catalog, list(available.values()))
+            if converted:
+                self.repo.db.execute("DELETE FROM prep_slots WHERE batch_id=? AND kind='loans'", (bid,))
             value = [ColumnSetting.model_validate({
                 k: v for k, v in c.items() if k in ColumnSetting.model_fields
             }).model_dump() for c in available.values()]

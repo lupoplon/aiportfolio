@@ -158,11 +158,23 @@ def profile(sources, catalog, settings):
 
 def catalog_for_columns(base, columns):
     data = deepcopy(base.data)
+    candidates = {}
+    for item in columns:
+        if not item["protected"] and item["role"] is None:
+            candidates.setdefault(item["logical_name"], []).append(item)
+    owners = {}
+    for name, items in candidates.items():
+        enabled = [item for item in items if item["analytical_enabled"]]
+        owners[name] = min(enabled or items, key=lambda item: (
+            not item["present"], item["source"] != "applications", item["source"], item["field"],
+        ))
     for item in columns:
         source, field = item["source"], item["field"]
         if item["protected"]:
             if item["analytical_enabled"] or item["discovery_enabled"]:
                 raise ValueError("Системный ключ/время признака не включается в поиск или разрезы")
+            continue
+        if item["role"] is None and owners[item["logical_name"]] is not item:
             continue
         if item["role"] is not None:
             role = item["role"]

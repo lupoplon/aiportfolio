@@ -58,8 +58,7 @@ def valid_value(raw, spec):
 def clean_auxiliary(rows, apps, catalog, source, issues):
     key_field = catalog.col("application_id", "applications")
     known = {v["name"]: v for v in catalog.tables["applications"]["fields"].values()}
-    known.update({v["source_field"]: v for v in known.values()
-                  if v.get("source") == source})
+    source_fields = {v["source_field"]: v for v in known.values() if v.get("source") == source}
     result = []
     for number, original in enumerate(rows, 2):
         number = getattr(original, "source_line", None) or number
@@ -81,9 +80,12 @@ def clean_auxiliary(rows, apps, catalog, source, issues):
                         row[field] = None
                         issue(issues, source, number, key, field, "FUTURE_FEATURE", "NULL")
         for field, raw in row.items():
-            if field == key_field or field not in known:
+            spec = source_fields.get(field) or known.get(source + "__" + field)
+            if spec is None and source == "features":
+                spec = known.get(field)
+            if field == key_field or spec is None:
                 continue
-            if not valid_value(raw, known[field] | {"required": False}):
+            if not valid_value(raw, spec | {"required": False}):
                 row[field] = None
                 issue(issues, source, number, key, field, "TYPE_CONFLICT", "NULL")
         result.append(row)
@@ -311,6 +313,14 @@ def retain_linked_facts(tables, catalog, issues, quality):
         tables[source] = kept
 
 
+def decision_code(raw):
+    try:
+        value = Decimal(str(raw))
+        return int(value) if value in (0, 1, 2) else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
 def clean_primary(rows, catalog, source, issues, quality):
     table = catalog.tables[source]
     result = []
@@ -324,7 +334,10 @@ def clean_primary(rows, catalog, source, issues, quality):
             valid = valid_value(value, spec)
             if valid and value is not None:
                 if role == "decision":
-                    valid = Decimal(value) in {0, 1, 2}
+                    code = decision_code(value)
+                    valid = code is not None
+                    if valid:
+                        row[field] = str(code)
                 elif role in {"original_principal_amount", "original_term_months"}:
                     valid = Decimal(value) > 0
                 elif role == "interest_rate":

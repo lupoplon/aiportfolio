@@ -18,14 +18,17 @@ async function refresh() {
  document.querySelector('#newBatch button').disabled=busy;
  const batch=data.batches.find(b=>b.id===selected);
  $('sources').replaceChildren();
+ const optional=el('details');optional.style.gridColumn='1 / -1';optional.append(el('summary','Признаки отдельными файлами — необязательно'));optional.open=Boolean(batch?.sources.features||batch?.sources.bki);
+ const optionalCards=el('div');optionalCards.className='prep-sources';optionalCards.style.marginTop='14px';optional.append(optionalCards);
  for(const [kind,title] of Object.entries(data.sources)){
   const card=el('div');card.className='prep-source';card.append(el('h3',title),el('p',hints[kind]));
   const current=batch?.sources[kind];card.append(el('small',current?'Загружено: '+current.rows+' строк · '+current.columns.length+' полей':'Не загружен'));
   const input=el('input');input.type='file';input.accept='.csv';input.setAttribute('aria-label','Загрузить '+title);input.disabled=busy||!selected;
   input.onchange=()=>{const file=input.files[0];if(file)run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind,{method:'PUT',headers:{'Content-Type':'text/csv'},body:file});$('status').textContent=title+': файл сохранён. Соберите витрину.';});};
   const remove=el('button','Убрать из набора');remove.disabled=busy||!current;remove.onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind,{method:'DELETE'});$('status').textContent='Источник убран. Прежние сборки сохранены.';});
-  card.append(input,remove);$('sources').append(card);
+  card.append(input,remove);(kind==='features'||kind==='bki'?optionalCards:$('sources')).append(card);
  }
+ $('sources').append(optional);
  $('build').disabled=busy||!['applications','monthly','overdue'].every(k=>batch?.sources[k]);
  $('builds').replaceChildren();
  for(const build of batch?.builds||[]){

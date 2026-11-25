@@ -226,15 +226,15 @@
             <button id="showSavedSegments">Сохранённые группы</button><button id="showPinnedMonitors">Правила мониторинга</button>
           </div></details>
           <details><summary>Найти группы с повышенной просрочкой</summary>
-            <p>Выберите признаки и границы поиска. Поиск не запускается при простом выборе разреза.</p>
-            <div class="control-row"><label>Признаки<select id="discoveryFeatures" multiple size="4"></select></label>
+            <p>Выберите признаки и границы поиска. Поиск не запускается при простом выборе разреза. Эта проверка доступна для выбранной вверху денежной доли просрочки на заданном MOB.</p>
+            <div class="control-row"><label>Рисковая метрика из текущего анализа<select id="discoveryMetric"></select></label><label>Признаки<select id="discoveryFeatures" multiple size="4"></select></label>
             <label>Границы скорбалла<input id="discoveryEdges" value="0, 500, 550, 700, 1000"></label>
             <label>Минимум кредитов<input id="discoveryMin" type="number" min="200" value="200"></label>
             <button id="runDiscovery">Найти группы</button></div>
           </details>
           <details><summary>Проверить последовательное ухудшение</summary>
             <p>Проверка выбранных разрезов по четырём сопоставимым месячным точкам. Новые сегменты автоматически не добавляются.</p>
-            <label>Минимум кредитов в точке<input id="trendMin" type="number" min="1" value="200"></label><button id="runTrend">Проверить текущий отбор</button>
+            <label>Метрика из текущего анализа<select id="trendMetric"></select></label><label>Минимум кредитов в точке<input id="trendMin" type="number" min="1" value="200"></label><button id="runTrend">Проверить текущий отбор</button>
           </details>
           <details><summary>Проверить молодые выдачи</summary>
             <p>Раннюю просрочку сравниваем с историей на том же возрасте кредита (MOB). Проверяем текущий отбор и выбранные разрезы. Прогноз поздней просрочки без проверенной модели не рассчитывается.</p>

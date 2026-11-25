@@ -267,3 +267,80 @@ def test_replacing_split_batch_with_unified_source_does_not_reuse_hidden_loan_fi
         assert build.status_code == 200, build.text
         assert build.json()["report"]["counts"]["applications"] == 4
         assert build.json()["report"]["counts"]["loans"] == 2
+
+
+def test_controls_include_months_and_values_found_only_on_rejected_applications(app):
+    from portfolio.preparation import encode_csv
+
+    sources = unified_sources()
+    records = [dict(r, channel="reject_only" if r["decision"] == "0" else "funded")
+               for r in rows(sources["applications"])]
+    records[2]["application_date"] = "2025-12-01"
+    sources["applications"] = encode_csv(records, list(records[0]))
+    with TestClient(create_app(app)) as client:
+        publish_sources(client, sources)
+        controls = client.get("/api/controls").json()
+        assert "2025-12-01" in controls["months"]["vintage"]
+        assert "reject_only" in controls["fields"]["channel"]["values"]
+
+
+def test_integral_decimal_decision_codes_do_not_lose_issued_credit():
+    sources = unified_sources()
+    sources["applications"] = sources["applications"].replace(b",2,POS,", b",2.0,POS,")
+    result = assemble(sources, Catalog())
+    assert result["report"]["counts"]["applications"] == 4
+    assert result["report"]["counts"]["loans"] == 2
+
+
+def test_unified_credit_key_mapping_also_removes_stale_separate_credit_source(app):
+    from test_preparation_v2 import source_fixture
+
+    with TestClient(create_app(app)) as client:
+        batch = client.post("/api/preparation/batches", json={"name": "mapped conversion"}).json()
+        path = f"/api/preparation/batches/{batch['id']}"
+        old = source_fixture()
+        old["loans"] = old["loans"].replace(b",1000,", b",9999,")
+        for kind, content in old.items():
+            assert client.put(path + "/sources/" + kind, content=content).status_code == 200
+        for kind, content in unified_sources().items():
+            if kind == "applications":
+                content = content.replace(b",loan_id,", b",contract_key,")
+            assert client.put(path + "/sources/" + kind, content=content).status_code == 200
+        response = client.put(path + "/columns", json={"columns": [{
+            "source": "applications", "field": "contract_key", "role": "loan_id", "dtype": "TEXT",
+        }]})
+        assert response.status_code == 200, response.text
+        assert "loans" not in client.get(path).json()["sources"]
+        built = client.post(path + "/build")
+        assert built.status_code == 200, built.text
+        assert built.json()["report"]["source_grain"] == "one_application_optional_loan"
+
+
+def test_registered_bki_feature_can_move_from_separate_file_to_inline_dataset(app):
+    from portfolio.preparation import encode_csv
+
+    with TestClient(create_app(app)) as client:
+        first = unified_sources() | {"bki": b"application_id,score\nA1,710\nA2,620\n"}
+        batch = client.post("/api/preparation/batches", json={"name": "separate bki"}).json()
+        path = f"/api/preparation/batches/{batch['id']}"
+        for kind, content in first.items():
+            assert client.put(path + "/sources/" + kind, content=content).status_code == 200
+        assert client.put(path + "/columns", json={"columns": [{"source": "bki", "field": "score", "dtype": "INTEGER", "analytical_enabled": True}]}).status_code == 200
+        built = client.post(path + "/build").json()
+        assert client.post(f"/api/preparation/builds/{built['id']}/publish").status_code == 200
+        second = unified_sources()
+        records = [dict(r, bki__score="730" if r["application_id"] == "A1" else "650") for r in rows(second["applications"])]
+        second["applications"] = encode_csv(records, list(records[0]))
+        batch = client.post("/api/preparation/batches", json={"name": "inline bki"}).json()
+        path = f"/api/preparation/batches/{batch['id']}"
+        for kind, content in second.items():
+            assert client.put(path + "/sources/" + kind, content=content).status_code == 200
+        response = client.put(path + "/columns", json={"columns": [{"source": "applications", "field": "bki__score", "dtype": "INTEGER", "analytical_enabled": True}]})
+        assert response.status_code == 200, response.text
+        built = client.post(path + "/build")
+        assert built.status_code == 200, built.text
+        built = built.json()
+        field = built["report"]["catalog"]["tables"]["loans"]["fields"]["bki__score"]
+        assert field["present"] is True
+        assert field["source"] == "applications"
+        assert "bki__score" in built["report"]["catalog"]["dimensions"]

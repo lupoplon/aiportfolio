@@ -21,20 +21,21 @@ def folders(tmp_path_factory):
     return root
 
 
-def test_native_snapshot_folders_have_six_parts_and_no_archives(folders):
+def test_native_snapshot_folders_have_three_parts_and_no_archives(folders):
     assert not list(folders.rglob("*.zip"))
     for at in DATES:
         folder = folders / at
         assert {p.name for p in folder.glob("*.csv")} == {
             "applications.csv",
-            "loans.csv",
             "monthly.csv",
             "overdue.csv",
-            "features.csv",
-            "bki.csv",
         }
-        with (folder / "loans.csv").open() as stream:
-            loans = list(csv.DictReader(stream))
+        with (folder / "applications.csv").open() as stream:
+            reader = csv.DictReader(stream)
+            assert {"decision", "loan_id", "score", "bki__score"} <= set(reader.fieldnames)
+            applications = list(reader)
+        loans = [row for row in applications if row["decision"] == "2"]
+        assert all(not row["loan_id"] for row in applications if row["decision"] != "2")
         assert {r["product"] for r in loans} == {"cash"}
         assert min(r["origination_date"] for r in loans) == "2024-07-01"
         if at == DATES[0]:
@@ -50,7 +51,7 @@ def test_csv_folder_uploads_publish_and_render_both_analyses(folders, tmp_path, 
         with TestClient(create_app(app)) as client:
             for index, at in enumerate(DATES):
                 batch = client.post("/api/preparation/batches", json={"name": at}).json()
-                for kind in ("applications", "loans", "monthly", "overdue", "features", "bki"):
+                for kind in ("applications", "monthly", "overdue"):
                     response = client.put(
                         f"/api/preparation/batches/{batch['id']}/sources/{kind}",
                         content=(folders / at / (kind + ".csv")).read_bytes(),
