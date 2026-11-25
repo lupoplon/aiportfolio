@@ -38,3 +38,31 @@ def test_rebuild_after_column_version_change_can_be_published(app):
     result = app.publish_preparation(new["id"])
     assert result["quality"]["build_id"] == new["id"]
     assert prep.build(bid)["id"] == new["id"]
+
+
+def test_inherited_column_version_matches_normalized_profile_and_build(app):
+    from copy import deepcopy
+    from portfolio.config import Catalog
+
+    data = deepcopy(app.repo.catalog.data)
+    data["tables"]["applications"]["fields"]["decision"]["name"] = "DECISION"
+    data["column_settings"] = [
+        {
+            "source": "applications",
+            "field": "DECISION",
+            "role": "decision",
+            "dtype": "INTEGER",
+            "analytical_enabled": False,
+            "discovery_enabled": False,
+            "title": "Решение",
+            "unit": None,
+        }
+    ]
+    app.repo.catalog = Catalog(data=data)
+    prep = app.preparation
+    bid = prep.create("inherited")["id"]
+    for kind, content in unified_sources().items():
+        prep.stage(bid, kind, content)
+    assert prep.batch(bid)["column_version"] == prep.columns(bid)["version"]
+    build = prep.build(bid)
+    assert build["report"]["column_config_version"] == prep.batch(bid)["column_version"]

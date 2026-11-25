@@ -466,6 +466,17 @@ class Preparation:
             self.repo.db.commit()
             return self.batch(bid)
 
+    def _column_configuration(self, bid, catalog=None):
+        selected = self.repo.db.execute(
+            "SELECT v.id,v.value FROM prep_column_versions v JOIN prep_column_slots s "
+            "ON s.version_id=v.id WHERE s.batch_id=?", (bid,),
+        ).fetchone()
+        if selected:
+            return selected["id"], json.loads(selected["value"])
+        catalog = catalog or source_catalog(self.repo.catalog)
+        settings = catalog.data.get("column_settings", [])
+        return digest(settings) if settings else None, settings
+
     def batch(self, bid):
         with self.repo.lock:
             row = self.repo.db.execute("SELECT * FROM prep_batches WHERE id=?", (bid,)).fetchone()
@@ -485,13 +496,7 @@ class Preparation:
                     (bid,),
                 )
             ]
-            selected = self.repo.db.execute(
-                "SELECT version_id FROM prep_column_slots WHERE batch_id=?", (bid,),
-            ).fetchone()
-            version = selected[0] if selected else (
-                digest(self.repo.catalog.data["column_settings"])
-                if self.repo.catalog.data.get("column_settings") else None
-            )
+            version, _ = self._column_configuration(bid)
             return dict(row) | {"sources": sources, "builds": builds, "column_version": version}
 
     def batches(self):
@@ -542,12 +547,8 @@ class Preparation:
     def columns(self, bid):
         with self.repo.lock:
             self.batch(bid)
-            selected = self.repo.db.execute(
-                "SELECT v.id,v.value FROM prep_column_versions v JOIN prep_column_slots s "
-                "ON s.version_id=v.id WHERE s.batch_id=?", (bid,),
-            ).fetchone()
             catalog = source_catalog(self.repo.catalog)
-            settings = json.loads(selected["value"]) if selected else catalog.data.get("column_settings", [])
+            version, settings = self._column_configuration(bid, catalog)
             sources = {}
             for source in self.repo.db.execute(
                 "SELECT s.kind,s.content FROM prep_slots p JOIN prep_sources s ON s.id=p.source_id "
@@ -559,7 +560,7 @@ class Preparation:
                 "dtype": spec["type"], "title": spec["title"],
                 "protected": role == "as_of" or bool(spec["required"] and role not in self.repo.catalog.data["dimensions"]),
             } for role, spec in source_roles(source, catalog).items()} for source in SOURCES}
-            return {"version": selected["id"] if selected else digest(settings) if settings else None,
+            return {"version": version,
                     "columns": profile(sources, catalog, settings), "roles": roles}
 
     def configure_columns(self, bid, request):
