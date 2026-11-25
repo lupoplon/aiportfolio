@@ -238,3 +238,90 @@ def test_mixed_interval_boundary_types_return_validation_error(app):
                 {"label": "Bad", "lower": 0, "upper": "2026-01-01"}]},
         })
         assert response.status_code == 422
+
+
+def test_sibling_drafts_cannot_publish_different_partitions_as_same_version(app):
+    import pytest
+
+    payload = {"kind": "partition", "name": "parallel_scores", "title": "Score",
+               "group": {"field": "score", "kind": "bucket", "width": 50}}
+    first = app.definitions.create(payload)
+    second = app.definitions.create(payload | {"group": {"field": "score", "kind": "bucket", "width": 100}})
+    plan = {"view": "segments", "metrics": ["issued_amount"]}
+    preview = app.definitions.preview(first["id"], {"plan": plan})
+    published = app.definitions.publish(first["id"], {"preview_id": preview["id"]})
+    preview2 = app.definitions.preview(second["id"], {"plan": plan})
+    with pytest.raises(ValueError, match="Версия уже опубликована"):
+        app.definitions.publish(second["id"], {"preview_id": preview2["id"]})
+    assert app.definitions.catalog()["versions"] == [published]
+    replacement = app.definitions.create(payload | {"group": {"field": "score", "kind": "bucket", "width": 100}})
+    preview3 = app.definitions.preview(replacement["id"], {"plan": plan})
+    next_version = app.definitions.publish(replacement["id"], {"preview_id": preview3["id"]})
+    assert next_version["version"] == 2
+    assert app.definitions.publish(first["id"], {"preview_id": preview["id"]}) == published
+
+
+def test_analytic_preserves_explicit_saved_parameters_and_inherits_untouched_context(app):
+    with TestClient(create_app(app)) as client:
+        publish_sources(client, source_fixture())
+    saved = {"view": "vintage", "metrics": ["issued_amount"],
+             "period_from": "2026-01-01", "period_to": "2026-02-01",
+             "statistics": [{"field": "original_principal_amount", "op": "sum"}],
+             "contribution": True, "horizon": 6, "min_sample": 2, "mature_only": True, "top_n": 10}
+    draft = app.definitions.create({"kind": "analytic", "name": "fixed_parameters", "title": "Fixed period",
+        "call": {"plan": saved, "operation": {"kind": "analysis", "actions": []}}})
+    working = {"view": "segments", "metrics": ["issued_loan_count"],
+               "period_from": "2024-01-01", "period_to": "2026-06-01",
+               "groups": [{"field": "channel", "kind": "category"}],
+               "filters": [{"field": "product", "op": "eq", "value": "POS"}]}
+    preview = app.definitions.preview(draft["id"], {"plan": working})
+    for key, value in saved.items():
+        if key == "statistics":
+            assert preview["plan"][key][0]["field"] == "original_principal_amount"
+            assert preview["plan"][key][0]["op"] == "sum"
+        else:
+            assert preview["plan"][key] == value
+    assert preview["plan"]["filters"] == working["filters"]
+    assert preview["plan"]["groups"][0]["field"] == "channel"
+    assert {r["period"] for r in preview["data"]["rows"]} == {"2026-01-01"}
+    assert preview["data"]["rows"][0]["issued_amount"] == 3000
+    version = app.definitions.publish(draft["id"], {"preview_id": preview["id"]})
+    sid = app.new_session()["id"]
+    result = app.definitions.apply(version["id"], {"session_id": sid, "plan": working})
+    assert result["plan"] | {"snapshot_id": result["data"]["snapshot_id"]} == preview["plan"]
+
+
+def test_analytic_preview_rejects_missing_saved_snapshot(app):
+    import pytest
+
+    draft = app.definitions.create({"kind": "analytic", "name": "missing_snapshot", "title": "Pinned",
+        "call": {"snapshot_id": "missing-pinned-snapshot",
+                 "plan": {"view": "segments", "metrics": ["issued_amount"]},
+                 "operation": {"kind": "analysis", "actions": []}}})
+    with pytest.raises(ValueError, match="Snapshot не найден"):
+        app.definitions.preview(draft["id"], {"plan": {"view": "segments", "metrics": ["issued_amount"]}})
+
+
+def test_analytic_saved_snapshot_is_used_after_new_upload_and_conflicts_are_rejected(app):
+    import pytest
+    from portfolio.demo import bundles
+
+    snapshot = app.archive.latest()
+    plan = {"view": "segments", "metrics": ["issued_amount"]}
+    draft = app.definitions.create({"kind": "analytic", "name": "pinned_snapshot", "title": "Pinned",
+        "call": {"snapshot_id": snapshot, "plan": plan, "operation": {"kind": "analysis", "actions": []}}})
+    preview = app.definitions.preview(draft["id"], {"plan": plan})
+    version = app.definitions.publish(draft["id"], {"preview_id": preview["id"]})
+    app.upload(bundles(app.repo.catalog, count=120)["2026-06-01"])
+    current = app.archive.latest()
+    assert current != snapshot
+    with pytest.raises(ValueError, match="Противоречивые snapshot_id"):
+        app.definitions.preview(draft["id"], {"plan": plan, "snapshot_id": current})
+    historical = app.definitions.preview(draft["id"], {"plan": plan})
+    assert historical["snapshot_id"] == snapshot
+    sid = app.new_session()["id"]
+    result = app.definitions.apply(version["id"], {"session_id": sid, "plan": plan})
+    assert result["data"]["snapshot_id"] == snapshot
+    assert result["data"]["rows"][0]["issued_amount"] == preview["data"]["rows"][0]["issued_amount"]
+    with pytest.raises(ValueError, match="Противоречивые snapshot_id"):
+        app.definitions.apply(version["id"], {"session_id": sid, "plan": plan | {"snapshot_id": current}})

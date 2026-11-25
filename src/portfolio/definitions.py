@@ -8,8 +8,7 @@ from pydantic import Field, TypeAdapter
 from .archive import FrozenRepository
 from .config import Catalog
 from .contracts import Condition, Group, Plan, Strict
-from .analysis_tools import AnalysisToolCall, execute_read_operation
-from .anomalies import evaluate
+from .analysis_tools import AnalysisToolCall
 from .engine import Engine
 from .identity import canonical, digest
 
@@ -120,11 +119,13 @@ class Definitions:
             versions = self.catalog()["versions"]
             version = 1 + max((v["version"] for v in versions if v["name"] == draft["name"] and v["kind"] == draft["kind"]), default=0)
             metric_id = draft["name"] + "__v" + str(version)
-            if metric_id in self.repo.catalog.metrics:
+            if draft["kind"] == "metric" and metric_id in self.repo.catalog.metrics:
                 raise ValueError("Идентификатор метрики уже зарегистрирован")
             spec = self._metric(draft, self.repo.catalog, version) if draft["kind"] == "metric" else None
             value = draft | {"version": version, "metric_id": metric_id if spec else None, "spec": spec,
                              "base_catalog": digest(self.repo.catalog.data)}
+            if isinstance(parsed, AnalyticDraft):
+                value["plan_fields"] = sorted(parsed.call.plan.model_fields_set)
             result = self._put("definition_drafts", value)
             self.repo.db.commit()
             return result
@@ -135,9 +136,17 @@ class Definitions:
             draft = self._get("definition_drafts", identifier)
             if draft["base_catalog"] != digest(self.repo.catalog.data):
                 raise ValueError("Каталог изменился; создайте новый черновик")
-            sid = payload.snapshot_id or payload.plan.snapshot_id or self.app.archive.latest()
-            if payload.snapshot_id and payload.plan.snapshot_id and payload.snapshot_id != payload.plan.snapshot_id:
-                raise ValueError("Противоречивые snapshot_id")
+            call = None
+            if draft["kind"] == "analytic":
+                call = self.app.analysis_tools.bind(
+                    draft["call"], plan=self._plan(draft, payload.plan),
+                    snapshot_id=payload.snapshot_id,
+                )
+                sid = call.snapshot_id
+            else:
+                sid = payload.snapshot_id or payload.plan.snapshot_id or self.app.archive.latest()
+                if payload.snapshot_id and payload.plan.snapshot_id and payload.snapshot_id != payload.plan.snapshot_id:
+                    raise ValueError("Противоречивые snapshot_id")
             frozen = deepcopy(self.app.archive.snapshot(sid))
             if digest(frozen["catalog"]) != draft["base_catalog"]:
                 raise ValueError("Снимок использует другой каталог; выберите текущий снимок")
@@ -147,20 +156,8 @@ class Definitions:
             else:
                 plan = self._plan(draft, payload.plan).model_copy(update={"snapshot_id": sid})
             engine = Engine(FrozenRepository(frozen))  # type: ignore[arg-type]
-            if draft["kind"] == "analytic":
-                call = AnalysisToolCall.model_validate(draft["call"])
-                plan = self.app.apply(plan, call.operation.actions, engine=engine)
-                request = call.operation
-                if request.kind == "analysis":
-                    data = engine.run(plan)
-                elif request.kind == "anomaly":
-                    data = evaluate(engine, plan, request.rule, self.app.ci_method)
-                elif request.kind == "comparison":
-                    data = self.app.compare(plan, request, engine=engine)
-                else:
-                    data = execute_read_operation(engine, plan, request)
-                if len(data.get("rows", [])) > call.budget.max_rows:
-                    raise ValueError("Результат превышает бюджет строк")
+            if call is not None:
+                _, plan, data = self.app.analysis_tools.execute(call, engine)
             else:
                 data = engine.run(plan)
             value = {"draft_id": identifier, "snapshot_id": sid, "plan": plan.model_dump(),
@@ -171,11 +168,17 @@ class Definitions:
 
     def publish(self, identifier, payload):
         payload = PublishInput.model_validate(payload)
-        with self.repo.lock:
+        with self.repo.lock, self.repo.db:
+            # Serialize the identity check and publication across SQLite connections.
+            self.repo.db.execute("BEGIN IMMEDIATE")
             draft = self._get("definition_drafts", identifier)
-            for version in self.catalog()["versions"]:
+            versions = self.catalog()["versions"]
+            for version in versions:
                 if version["draft_id"] == identifier:
                     return version
+            if any(v["kind"] == draft["kind"] and v["name"] == draft["name"]
+                   and v["version"] == draft["version"] for v in versions):
+                raise ValueError("Версия уже опубликована; создайте новый черновик")
             preview = self._get("definition_previews", payload.preview_id)
             if preview["draft_id"] != identifier:
                 raise ValueError("Предпросмотр относится к другому черновику")
@@ -191,7 +194,6 @@ class Definitions:
             data["version"] = "definitions." + digest(data)[:16]
             catalog = Catalog(data=data)
             try:
-                self.repo.db.execute("BEGIN")
                 self.repo.catalog = catalog
                 self.repo.db.execute("INSERT OR REPLACE INTO workspace_catalog VALUES(1,?)", (canonical(data),))
                 metadata = {k: v for k, v in self.repo.metadata().items() if k != "snapshot_id"}
@@ -223,11 +225,10 @@ class Definitions:
                 plan = plan.model_copy(update={"metrics": [version["metric_id"]], "rank_metric": None,
                                               "snapshot_id": plan.snapshot_id or version["snapshot_id"]})
             elif version["kind"] == "analytic":
-                call = AnalysisToolCall.model_validate(version["call"])
-                plan = self._plan(version, plan)
-                return self.app.analysis_tools.run(call.model_copy(update={
-                    "plan": plan, "snapshot_id": plan.snapshot_id or self.app.archive.latest(),
-                }))
+                call = self.app.analysis_tools.bind(
+                    version["call"], plan=self._plan(version, plan),
+                )
+                return self.app.analysis_tools.run(call)
             else:
                 plan = self._plan(version, plan)
             return self.app.analyze(payload.session_id, plan, expected_revision=payload.revision)
@@ -243,9 +244,17 @@ class Definitions:
             ]})
         if definition["kind"] == "analytic":
             template = Plan.model_validate(definition["call"]["plan"])
-            return Plan.model_validate(plan.model_dump() | {
-                "view": template.view, "metrics": template.metrics, "rank_metric": None,
-                "groups": [g.model_dump() for g in (template.groups or plan.groups)],
+            saved = template.model_dump()
+            # Older definitions lack explicit-field metadata; preserve their nondefaults.
+            fields = definition.get("plan_fields")
+            if fields is None:
+                defaults = Plan().model_dump()
+                fields = [key for key, value in saved.items() if value != defaults[key]]
+            overrides = {key: saved[key] for key in fields if key not in {"filters", "snapshot_id"}}
+            overrides.update(view=template.view, metrics=template.metrics, rank_metric=None)
+            if "rank_metric" in fields:
+                overrides["rank_metric"] = template.rank_metric
+            return Plan.model_validate(plan.model_dump() | overrides | {
                 "filters": [f.model_dump() for f in [*plan.filters, *template.filters]],
             })
         return plan

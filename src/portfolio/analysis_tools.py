@@ -106,31 +106,50 @@ class AnalysisTools:
             "input_schema": AnalysisToolCall.model_json_schema(),
         }
 
-    def run(self, call: AnalysisToolCall | dict):
+    def bind(self, call: AnalysisToolCall | dict, *, plan=None, snapshot_id=None) -> AnalysisToolCall:
+        """Combine an explicit working context with every saved snapshot pin."""
         call = AnalysisToolCall.model_validate(call)
-        # Revalidate defaults too: canonical provenance must not depend on round trips.
         call = AnalysisToolCall.model_validate_json(call.model_dump_json())
+        pins = {
+            pin for pin in (
+                call.snapshot_id, call.plan.snapshot_id,
+                getattr(call.operation, "snapshot_id", None), snapshot_id,
+                plan.snapshot_id if plan is not None else None,
+            ) if pin is not None
+        }
+        if len(pins) > 1:
+            raise ValueError("Противоречивые snapshot_id")
+        snapshot = next(iter(pins)) if pins else self.app.archive.latest()
+        value = call.model_dump() | {"snapshot_id": snapshot}
+        if plan is not None:
+            value["plan"] = plan.model_dump()
+        # Canonical validation also catches mutated model instances and budget changes.
+        return AnalysisToolCall.model_validate_json(AnalysisToolCall.model_validate(value).model_dump_json())
+
+    def execute(self, call, engine):
+        """One deterministic dispatch for published tools and draft previews."""
+        plan = self.app.apply(call.plan, call.operation.actions, engine=engine)
+        pinned = plan.model_copy(update={"snapshot_id": call.snapshot_id})
+        request = call.operation
+        if request.kind == "analysis":
+            data = engine.run(pinned)
+        elif request.kind == "comparison":
+            data = self.app.compare(pinned, request, engine=engine)
+        elif request.kind == "anomaly":
+            data = evaluate(engine, pinned, request.rule, self.app.ci_method)
+        else:
+            data = execute_read_operation(engine, pinned, request)
+        if len(data.get("rows", [])) > call.budget.max_rows:
+            raise ValueError("Результат превышает бюджет строк")
+        return plan, pinned, data
+
+    def run(self, call: AnalysisToolCall | dict):
         with self.app.repo.lock:
-            snapshot = (
-                call.snapshot_id
-                or call.plan.snapshot_id
-                or getattr(call.operation, "snapshot_id", None)
-                or self.app.archive.latest()
-            )
+            bound = self.bind(call)
+            snapshot = bound.snapshot_id
             engine = self.app.archive.engine(snapshot)
-            plan = self.app.apply(call.plan, call.operation.actions, engine=engine)
-            pinned = plan.model_copy(update={"snapshot_id": snapshot})
-            request = call.operation
-            if request.kind == "analysis":
-                data = engine.run(pinned)
-            elif request.kind == "comparison":
-                data = self.app.compare(pinned, request, engine=engine)
-            elif request.kind == "anomaly":
-                data = evaluate(engine, pinned, request.rule, self.app.ci_method)
-            else:
-                data = execute_read_operation(engine, pinned, request)
-            if len(data.get("rows", [])) > call.budget.max_rows:
-                raise ValueError("Результат превышает бюджет строк")
+            plan, pinned, data = self.execute(bound, engine)
+            request = bound.operation
             provenance = (
                 pinned.model_dump()
                 if request.kind == "analysis"
