@@ -28,7 +28,7 @@ def main():
         Repository(os.getenv("PORTFOLIO_DB", "runtime/portfolio.sqlite"), catalog)
     )
     uvicorn.run(
-        create_app(service), host="127.0.0.1", port=int(os.getenv("PORTFOLIO_PORT", "8004"))
+        create_app(service), host="127.0.0.1", port=int(os.getenv("PORTFOLIO_PORT", "5000"))
     )
 
 
