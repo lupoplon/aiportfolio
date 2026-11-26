@@ -6,13 +6,18 @@ import math
 import statistics
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from typing import TYPE_CHECKING
 
-from .contracts import Plan
+from .contracts import Condition, Group, Plan, Value
 from .periods import add_month, mob, month
 
 if TYPE_CHECKING:
     from .data import Repository
+
+
+def in_band(value, lower, upper) -> bool:
+    return (lower is None or value >= lower) and (upper is None or value < upper)
 
 
 def condition_matches(value, op: str, expected) -> bool:
@@ -23,6 +28,8 @@ def condition_matches(value, op: str, expected) -> bool:
         return value is not None
     if value is None:
         return False
+    if op == "outside_bands":
+        return not any(in_band(value, lo, hi) for lo, hi in zip(expected[::2], expected[1::2]))
     if op in {"in", "not_in"}:
         if not isinstance(expected, list):
             raise ValueError("Ожидается список значений")
@@ -109,20 +116,14 @@ class Engine:
             ):
                 raise ValueError("Числовые интервалы требуют числовое поле")
         for group in plan.groups:
-            _, spec = c.field(group.field)
             if group.kind == "bands":
-                if spec["type"] == "TEXT":
-                    raise ValueError("Категориальное поле требует category")
-                for band in group.bands:
-                    for value in (band.lower, band.upper):
-                        if value is None:
-                            continue
-                        if spec["type"] == "DATE":
-                            if not isinstance(value, str):
-                                raise ValueError("Граница даты должна быть строкой YYYY-MM-DD")
-                            date.fromisoformat(value)
-                        elif not isinstance(value, (int, float)):
-                            raise ValueError("Числовое поле требует числовые границы")
+                self._validate_band_values(
+                    group.field, [value for band in group.bands for value in (band.lower, band.upper)]
+                )
+        for condition in plan.filters:
+            if condition.op == "outside_bands":
+                assert isinstance(condition.value, list)
+                self._validate_band_values(condition.field, condition.value)
         for stat in plan.statistics:
             _, spec = c.field(stat.field)
             if stat.op not in {"count", "count_distinct", "missing_count"} and spec["type"] not in {
@@ -145,6 +146,20 @@ class Engine:
             raise ValueError("Укажите метрику рейтинга сегментов")
         if plan.rank_metric is not None and plan.rank_metric not in plan.metrics:
             raise ValueError("Метрика ранжирования должна присутствовать в анализе")
+
+    def _validate_band_values(self, field, bounds):
+        _, spec = self.c.field(field)
+        if spec["type"] == "TEXT":
+            raise ValueError("Категориальное поле требует category")
+        for value in bounds:
+            if value is None:
+                continue
+            if spec["type"] == "DATE":
+                if not isinstance(value, str):
+                    raise ValueError("Граница даты должна быть строкой YYYY-MM-DD")
+                date.fromisoformat(value)
+            elif not isinstance(value, (int, float)):
+                raise ValueError("Числовое поле требует числовые границы")
 
     def _rows(self, role: str) -> list[dict]:
         fields = self.c.tables[role]["fields"].values()
@@ -173,21 +188,56 @@ class Engine:
             if all(condition_matches(r.get(f.field), f.op, f.value) for f in plan.filters)
         ]
 
-    def _label(self, loan: dict, group) -> str:
+    def _label(self, loan: dict, group: Group, conditions: dict | None = None) -> str:
         value = loan.get(group.field)
+        def record(label: str, filters: list[tuple[str, Value | list[Value]]]) -> str:
+            if conditions is not None:
+                key = (group.field, label)
+                if key not in conditions:
+                    conditions[key] = [
+                        Condition.model_validate({"field": group.field, "op": op, "value": bound}).model_dump()
+                        for op, bound in filters
+                    ]
+            return label
+
         if value is None:
-            return getattr(self, "null_labels", {}).get(group.field, "Unknown")
+            return record(getattr(self, "null_labels", {}).get(group.field, "Unknown"), [("is_null", None)])
         if group.kind == "category":
-            return str(value)
+            return record(str(value), [("eq", value)])
         if group.kind == "bucket":
-            low = math.floor((value - group.origin) / group.width) * group.width + group.origin
-            return f"[{low:g}, {low + group.width:g})"
+            assert group.width is not None
+            step, origin = Decimal(str(group.width)), Decimal(str(group.origin))
+            index = ((Decimal(str(value)) - origin) / step).to_integral_value(rounding=ROUND_FLOOR)
+            lower = index * step + origin
+            upper = lower + step
+            if upper <= lower:
+                raise ValueError("Шаг интервала слишком мал для диапазона значений")
+            if conditions is not None:
+                label = f"[{lower.normalize():f}, {upper.normalize():f})"
+            else:
+                label = f"[{float(lower):g}, {float(upper):g})"
+            filters: list[tuple[str, Value | list[Value]]] = []
+            for op, bound in (("gte", lower), ("lt", upper)):
+                cutoff: int | float
+                if isinstance(value, int):
+                    cutoff = int(bound.to_integral_value(rounding=ROUND_CEILING))
+                else:
+                    cutoff = float(bound)
+                    if math.isfinite(cutoff) and Decimal(str(cutoff)) < bound:
+                        cutoff = math.nextafter(cutoff, math.inf)
+                    if not math.isfinite(cutoff):
+                        continue
+                filters.append((op, cutoff))
+            return record(label, filters or [("not_null", None)])
         for band in group.bands:
-            if (band.lower is None or value >= band.lower) and (
-                band.upper is None or value < band.upper
-            ):
-                return band.label
-        return getattr(self, "residual_labels", {}).get(group.field, "Вне заданных групп")
+            if in_band(value, band.lower, band.upper):
+                band_filters: list[tuple[str, Value | list[Value]]] = [
+                    (op, bound) for op, bound in (("gte", band.lower), ("lt", band.upper))
+                    if bound is not None
+                ]
+                return record(band.label, band_filters or [("not_null", None)])
+        excluded = [bound for band in group.bands for bound in (band.lower, band.upper)]
+        return record(getattr(self, "residual_labels", {}).get(group.field, "Вне заданных групп"), [("outside_bands", excluded)])
 
     def _observation(self, loan, at):
         rows = self.history[loan[self.c.col("loan_id")]]
@@ -322,7 +372,7 @@ class Engine:
             }[op](values)
         return result | {"value": value}
 
-    def run(self, plan: Plan) -> dict:
+    def run(self, plan: Plan, *, group_table: bool = False) -> dict:
         self.validate(plan)
         self._load()
         selected = self.selected(plan)
@@ -350,6 +400,8 @@ class Engine:
             if (not plan.period_from or dt >= month(plan.period_from))
             and (not plan.period_to or dt <= month(plan.period_to))
         ]
+        if group_table and plan.view == "calendar":
+            dates = dates[-1:]
         if plan.view == "segments":
             selected = [r for r in selected if month(r[c.col("origination_date")]) in dates]
             if plan.mature_only:
@@ -400,9 +452,10 @@ class Engine:
         for group in plan.groups:
             occupied = {str(r[group.field]) for r in [*selected, *applications] if r.get(group.field) is not None}
             occupied.update(b.label for b in group.bands)
-            self.null_labels[group.field] = unique_label("Unknown", occupied)
+            self.null_labels[group.field] = unique_label("Не заполнено" if group_table else "Unknown", occupied)
             occupied.add(self.null_labels[group.field])
             self.residual_labels[group.field] = unique_label("Вне заданных групп", occupied)
+        group_conditions: dict | None = {} if group_table else None
         for at in dates:
             population = (
                 [r for r in selected if month(r[c.col("origination_date")]) == at]
@@ -421,12 +474,12 @@ class Engine:
             )
             application_populations[at] = app_population
             for application in app_population:
-                key = (at, tuple(self._label(application, g) for g in plan.groups))
+                key = (at, tuple(self._label(application, g, group_conditions) for g in plan.groups))
                 application_buckets.setdefault(key, []).append(application)
                 buckets.setdefault(key, [])
             grouped = defaultdict(list)
             for loan in population:
-                grouped[tuple(self._label(loan, g) for g in plan.groups)].append(loan)
+                grouped[tuple(self._label(loan, g, group_conditions) for g in plan.groups)].append(loan)
             if not plan.groups:
                 grouped[()] = population
             for group_key, loans in grouped.items():
@@ -448,6 +501,11 @@ class Engine:
                 "_sample": len(app_members) if has_applications and not has_loans else len(loans),
                 "_evidence": evidence,
             }
+            if group_conditions is not None:
+                row["_conditions"] = [
+                    condition for group, value in zip(plan.groups, key)
+                    for condition in group_conditions.get((group.field, value), [])
+                ]
             return row
 
         computed = {key: calculate(*key, loans) for key, loans in buckets.items()}

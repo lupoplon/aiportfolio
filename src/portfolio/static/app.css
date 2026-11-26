@@ -1058,3 +1058,44 @@ dialog::backdrop {
 .upload-help { display:block; max-width:1100px; margin:24px auto; padding:0 20px; }
 .upload-help .panel { margin-bottom:20px; overflow:auto; }
 .upload-help p, .upload-help li { line-height:1.65; }
+
+.analysis-tool-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 16px 0 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f3f7f5;
+}
+.analysis-tool-tabs button { border-color: transparent; background: transparent; }
+.analysis-tool-tabs button[aria-selected="true"] {
+  color: var(--green);
+  background: white;
+  border-color: #d8e6e0;
+  font-weight: 600;
+}
+.analysis-tool-panel > p { max-width: 68ch; }
+.analysis-tool-panel .control-row { flex-wrap: wrap; }
+.analysis-tool-panel select { max-width: 100%; }
+#discoveryMetric { max-width: min(360px, 75vw); }
+.tool-results { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.monitor-rules-heading { margin-top: 20px; }
+
+#attributesFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#attributesFields label { display: inline-flex; align-items: center; gap: 4px; }
+.tool-results h3:not(:first-child) { margin-top: 18px; }
+
+#chart { overflow-x: auto; }
+#chart .segment-chart { min-width: 820px; }
+.segment-chart-label { font-size: 14px; overflow-wrap: anywhere; }
+
+#chart:has(.segment-chart) { min-height: 0; }

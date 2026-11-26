@@ -23,8 +23,20 @@ class Strict(BaseModel):
 
 class Condition(Strict):
     field: str
-    op: Literal["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "not_null"]
+    op: Literal["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "not_null", "outside_bands"]
     value: Union[Value, list[Value]] = None
+
+    @model_validator(mode="after")
+    def validate_outside_bands(self):
+        if self.op == "outside_bands":
+            bounds = self.value
+            if not isinstance(bounds, list) or not 2 <= len(bounds) <= 40 or len(bounds) % 2:
+                raise ValueError("Нужны пары границ интервалов")
+            Group(field=self.field, kind="bands", bands=[
+                Band(label=str(i), lower=bounds[i], upper=bounds[i + 1])
+                for i in range(0, len(bounds), 2)
+            ])
+        return self
 
 
 class Band(Strict):

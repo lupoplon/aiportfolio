@@ -13,6 +13,7 @@ from .mvp_contracts import (
     EconomicRequest,
     PartnerRequest,
     SampleRequest,
+    ScopedRequest,
     TrendRequest,
 )
 from .operators import discover, early_warning, partners, trend
@@ -21,6 +22,10 @@ from .operators import discover, early_warning, partners, trend
 class ReadRuleCheckRequest(AnomalyRequest):
     action: Literal["run"] = "run"
     rule: Rule
+
+
+class GroupTableRequest(ScopedRequest):
+    kind: Literal["group_table"]
 
 
 class ToolBudget(Strict):
@@ -32,6 +37,7 @@ class AnalysisToolCall(Strict):
     plan: Plan
     operation: Annotated[
         AnalysisRequest
+        | GroupTableRequest
         | SampleRequest
         | DiscoveryRequest
         | TrendRequest
@@ -93,6 +99,7 @@ class AnalysisTools:
                 }
                 for kind in (
                     "analysis",
+                    "group_table",
                     "sample",
                     "comparison",
                     "anomaly",
@@ -133,6 +140,15 @@ class AnalysisTools:
         request = call.operation
         if request.kind == "analysis":
             data = engine.run(pinned)
+        elif request.kind == "group_table":
+            if len(pinned.metrics) != 1 or not 1 <= len(pinned.groups) <= 2 or pinned.statistics:
+                raise ValueError("Выберите одну метрику и один или два признака")
+            view = "calendar" if pinned.view == "calendar" else "segments"
+            grouped = pinned.model_copy(update={
+                "view": view, "top_n": None, "rank_metric": None,
+                "rank_date": None, "contribution": False,
+            })
+            data = engine.run(grouped, group_table=True)
         elif request.kind == "comparison":
             data = self.app.compare(pinned, request, engine=engine)
         elif request.kind == "anomaly":

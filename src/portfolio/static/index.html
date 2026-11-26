@@ -212,30 +212,82 @@
             ><button id="nextPage">→</button>
           </div>
         </section>
-        <section class="panel" id="mvpOperations">
-          <div class="section-head"><h2>Работа с текущим отбором</h2><button id="refreshSnapshot">Пересчитать на новых данных</button></div>
-          <p class="muted">Все действия используют выбранные выше фильтры и период. Партнёр — обычный разрез, как канал или скорбалл.</p>
-          <details><summary>Посмотреть договоры и сохранённые группы</summary><div class="mvp-toolbar">
-            <button data-operation="sample" disabled>Показать договоры</button>
-            <button id="showSavedSegments">Сохранённые группы</button><button id="showPinnedMonitors">Правила мониторинга</button>
-          </div></details>
-          <details><summary>Найти группы с повышенной просрочкой</summary>
-            <p>Выберите признаки и границы поиска. Поиск не запускается при простом выборе разреза. Эта проверка доступна для выбранной вверху денежной доли просрочки на заданном MOB.</p>
-            <div class="control-row"><label>Рисковая метрика из текущего анализа<select id="discoveryMetric"></select></label><label>Признаки<select id="discoveryFeatures" multiple size="4"></select></label>
-            <label>Границы скорбалла<input id="discoveryEdges" value="0, 500, 550, 700, 1000"></label>
-            <label>Минимум кредитов<input id="discoveryMin" type="number" min="200" value="200"></label>
-            <button id="runDiscovery">Найти группы</button></div>
-          </details>
-          <details><summary>Проверить последовательное ухудшение</summary>
-            <p>Проверка выбранных разрезов по четырём сопоставимым месячным точкам. Новые сегменты автоматически не добавляются.</p>
-            <label>Метрика из текущего анализа<select id="trendMetric"></select></label><label>Минимум кредитов в точке<input id="trendMin" type="number" min="1" value="200"></label><button id="runTrend">Проверить текущий отбор</button>
-          </details>
-          <details><summary>Проверить ранний риск невызревших кредитов</summary>
-            <p>Раннюю просрочку сравниваем с историей на том же возрасте кредита (MOB). Проверяем текущий отбор и выбранные разрезы. Прогноз поздней просрочки без проверенной модели не рассчитывается.</p>
-            <div class="control-row"><label>Ранний показатель<select id="earlyMetric"></select></label>
-            <label>Минимум кредитов<input id="earlyMin" type="number" min="1" value="200"></label>
-            <button id="runEarly">Сравнить с историей</button></div>
-          </details>
+        <section class="panel" id="mvpOperations" hidden>
+          <div class="section-head">
+            <h2>Инструменты анализа</h2>
+            <button id="refreshSnapshot">Пересчитать на новых данных</button>
+          </div>
+          <div class="analysis-tool-tabs" role="tablist" aria-label="Инструменты анализа">
+            <button type="button" id="tab-discovery" role="tab" aria-controls="tool-discovery" aria-selected="true">Поиск групп</button>
+            <button type="button" id="tab-attributes" role="tab" aria-controls="tool-attributes" aria-selected="false" tabindex="-1">Атрибуты</button>
+            <button type="button" id="tab-pairs" role="tab" aria-controls="tool-pairs" aria-selected="false" tabindex="-1">Пары</button>
+            <button type="button" id="tab-contracts" role="tab" aria-controls="tool-contracts" aria-selected="false" tabindex="-1">Договоры</button>
+            <button type="button" id="tab-saved" role="tab" aria-controls="tool-saved" aria-selected="false" tabindex="-1">Сохранённые сегменты</button>
+            <button type="button" id="tab-trend" role="tab" aria-controls="tool-trend" aria-selected="false" tabindex="-1">Ухудшение</button>
+            <button type="button" id="tab-early" role="tab" aria-controls="tool-early" aria-selected="false" tabindex="-1">Ранний риск</button>
+          </div>
+          <div id="tool-discovery" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-discovery">
+            <p>Найдите группы с повышенной просрочкой в текущем отборе. Метрику поиска можно выбрать отдельно от метрик графика.</p>
+            <div class="control-row">
+              <label>Метрика поиска<select id="discoveryMetric"></select></label>
+              <label>Признаки<select id="discoveryFeatures" multiple size="4"></select></label>
+              <label>Границы скорбалла<input id="discoveryEdges" value="0, 500, 550, 700, 1000"></label>
+              <label>Минимум кредитов<input id="discoveryMin" type="number" min="200" value="200"></label>
+            </div>
+            <button id="runDiscovery" class="primary" disabled>Найти группы</button>
+            <div class="tool-results" aria-live="polite" hidden></div>
+          </div>
+          <div id="tool-attributes" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-attributes" hidden>
+            <p>Сравните одну метрику по группам нескольких признаков. Для каждого признака будет своя таблица.</p>
+            <form id="attributesForm">
+              <div class="control-row">
+                <label>Метрика<select id="attributesMetric" required></select></label>
+                <fieldset id="attributesFields"><legend>До четырёх признаков</legend></fieldset>
+              </div>
+              <button class="primary" type="submit">Показать атрибуты</button>
+            </form>
+            <div class="tool-results" aria-live="polite" hidden></div>
+          </div>
+          <div id="tool-pairs" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-pairs" hidden>
+            <p>Сравните сочетания двух признаков. Нажмите «Применить условия», чтобы уточнить текущий отбор.</p>
+            <form id="pairsForm">
+              <div class="control-row">
+                <label>Метрика<select id="pairsMetric" required></select></label>
+                <label>Первый признак<select id="pairFirst" required></select></label>
+                <label>Второй признак<select id="pairSecond" required></select></label>
+              </div>
+              <button class="primary" type="submit">Показать пары</button>
+            </form>
+            <div class="tool-results" aria-live="polite" hidden></div>
+          </div>
+          <div id="tool-contracts" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-contracts" hidden>
+            <p>Откройте выборку кредитов, чтобы сверить строки, попавшие в текущий отбор. Результат появится под кнопкой.</p>
+            <button data-operation="sample" class="primary" disabled>Показать договоры</button>
+            <div class="tool-results" aria-live="polite" hidden></div>
+          </div>
+          <div id="tool-saved" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-saved" hidden>
+            <p>Здесь собраны условия, сохранённые из результатов поиска. Откройте сегмент, чтобы снова увидеть его расчёт.</p>
+            <button id="showSavedSegments" class="primary">Показать сохранённые сегменты</button>
+            <div class="tool-results" aria-live="polite" hidden></div>
+          </div>
+          <div id="tool-trend" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-trend" hidden>
+            <p>Проверьте три ухудшения подряд по четырём сопоставимым месячным точкам текущего отбора.</p>
+            <div class="control-row">
+              <label>Метрика из текущего анализа<select id="trendMetric"></select></label>
+              <label>Минимум кредитов в точке<input id="trendMin" type="number" min="1" value="200"></label>
+            </div>
+            <button id="runTrend" class="primary" disabled>Проверить текущий отбор</button>
+            <div class="tool-results" aria-live="polite" hidden></div>
+          </div>
+          <div id="tool-early" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-early" hidden>
+            <p>Сравните раннюю просрочку невызревших кредитов с историей на том же возрасте кредита (MOB).</p>
+            <div class="control-row">
+              <label>Ранний показатель<select id="earlyMetric"></select></label>
+              <label>Минимум кредитов<input id="earlyMin" type="number" min="1" value="200"></label>
+            </div>
+            <button id="runEarly" class="primary">Сравнить с историей</button>
+            <div class="tool-results" aria-live="polite" hidden></div>
+          </div>
         </section>
         <section id="alertPanel" class="panel" hidden><h2>Сигналы мониторинга</h2><div id="alertCards"></div></section>
         <section id="extraPanel" class="panel" hidden>
@@ -245,7 +297,7 @@
           </div>
           <div id="extraContent"></div>
         </section>
-        <section class="panel">
+        <section class="panel" id="monitoring">
           <div class="section-head">
             <div>
               <h2>Мониторинги</h2>
@@ -279,6 +331,9 @@
             </form>
           </div>
           <div id="monitors"></div>
+          <h3 class="monitor-rules-heading">Правила мониторинга</h3>
+          <p class="muted">Активное правило проверяет условие на новых данных и может дать сигнал. Здесь можно открыть его условие и последнюю проверку.</p>
+          <div id="monitorRules"></div>
         </section>
       </main>
     </div>

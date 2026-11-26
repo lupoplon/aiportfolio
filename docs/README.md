@@ -15,7 +15,7 @@
 | Настроить проверки и ранний риск | [Аналитики/сигналы](design/ANALYTICS_AND_SIGNALS.md), [прогноз](design/EARLY_RISK_FORECAST.md) |
 | Проверить формулы и входы | [Модель портфеля](data-model/credit-portfolio.md), [финансовые метрики](METRICS.md), [готовность входов](METRIC_REQUIREMENTS.md) |
 | Расширить код | [Архитектура](ARCHITECTURE.md), [совместимость](EXISTING_SYSTEM_INTEGRATION.md), [контракты](CONTRACTS.md) |
-| Принять реализацию | [Тесты](TEST_STRATEGY.md), [спецификации операторов](specs/ANALYSIS.md) |
+| Принять реализацию | [Тесты](TEST_STRATEGY.md), [спецификации операторов](specs/ANALYSIS.md), [инструменты исследования](specs/PORTFOLIO_TOOLS.md) |
 | Проверить LLM | [Провайдеры](../evals/README.md) |
 | Показать пользу заказчику | [Демонстрация](DEMO_DIALOGUES.md), [визуальные примеры](../references/README.md) |
 
