@@ -833,7 +833,7 @@ function renderSegmentChart(source, ids, units, scales) {
   const columns = ids.map(id => source.columns.find(column => column.id === id)).filter(Boolean);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const head = 22 * units.length + 10;
-  const rowHeights = source.rows.map(row => Math.max(38, columns.length * 23 + 12, Math.ceil(segmentLabel(row).length / 26) * 19 + 16));
+  const minimumRowHeight = Math.max(38, columns.length * 23 + 12);
   const left = 240, width = 600;
   const x = (value, unit) => {
     const {min, max} = scales.get(unit);
@@ -849,7 +849,8 @@ function renderSegmentChart(source, ids, units, scales) {
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "Метрики по сегментам");
   svg.classList.add("segment-chart");
-  svg.setAttribute("viewBox", "0 0 1000 " + (head + rowHeights.reduce((sum, height) => sum + height, 0)));
+  svg.setAttribute("viewBox", "0 0 1000 " + (head + minimumRowHeight * source.rows.length));
+  $("chart").append(svg);
   units.forEach((unit, index) => {
     const {min, max} = scales.get(unit);
     const y = 17 + 22 * index;
@@ -860,12 +861,14 @@ function renderSegmentChart(source, ids, units, scales) {
     add("line", {x1: left, x2: left + width, y1: y + 3, y2: y + 3, stroke: "#d8e6e0"});
   });
   let y = head;
-  source.rows.forEach((row, index) => {
-    const rowHeight = rowHeights[index];
+  for (const row of source.rows) {
     const segment = segmentLabel(row);
     const group = add("g", {"aria-label": segment});
-    const labelBox = add("foreignObject", {x: 8, y: y + 6, width: 216, height: rowHeight - 10, "data-segment-label": ""}, undefined, group);
-    labelBox.append(node("div", segment, "segment-chart-label"));
+    const labelBox = add("foreignObject", {x: 8, y: y + 6, width: 216, height: minimumRowHeight, "data-segment-label": ""}, undefined, group);
+    const text = node("div", segment, "segment-chart-label");
+    labelBox.append(text);
+    const rowHeight = Math.max(minimumRowHeight, text.scrollHeight + 12);
+    labelBox.setAttribute("height", rowHeight - 8);
     add("line", {x1: 8, x2: 990, y1: y + rowHeight, y2: y + rowHeight, stroke: "#edf1ef"}, undefined, group);
     columns.forEach((col, metricIndex) => {
       const value = row[col.id], top = y + 6 + metricIndex * 23;
@@ -878,7 +881,8 @@ function renderSegmentChart(source, ids, units, scales) {
       add("text", {x: 853, y: top + 13, "font-size": 12, fill: color}, fmt(value, col.unit), group);
     });
     y += rowHeight;
-  });
+  }
+  svg.setAttribute("viewBox", "0 0 1000 " + y);
   for (const [index, col] of columns.entries()) {
     const item = node("span");
     const dot = node("span", "", "dot");
@@ -886,7 +890,6 @@ function renderSegmentChart(source, ids, units, scales) {
     item.append(dot, metricColumnTitle(col));
     $("legend").append(item);
   }
-  $("chart").append(svg);
 }
 function renderChart() {
   $("chart").replaceChildren();

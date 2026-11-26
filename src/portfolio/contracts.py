@@ -373,6 +373,18 @@ class ComparisonRequest(Strict):
     )
     min_sample: int = Field(default=0, ge=0)
 
+    @model_validator(mode="after")
+    def validate_metric_bands(self):
+        for condition in self.conditions:
+            if condition.op != "outside_bands":
+                continue
+            bounds = condition.value
+            if not isinstance(bounds, list) or any(
+                value is not None and not isinstance(value, (int, float)) for value in bounds
+            ):
+                raise ValueError("Условие сравнения требует числовые границы")
+        return self
+
 
 class ReplyRequest(Strict):
     kind: Literal["reply"]

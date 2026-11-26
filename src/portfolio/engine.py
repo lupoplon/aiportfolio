@@ -212,10 +212,9 @@ class Engine:
             upper = lower + step
             if upper <= lower:
                 raise ValueError("Шаг интервала слишком мал для диапазона значений")
-            if conditions is not None:
-                label = f"[{lower.normalize():f}, {upper.normalize():f})"
-            else:
-                label = f"[{float(lower):g}, {float(upper):g})"
+            label = f"[{lower.normalize():f}, {upper.normalize():f})"
+            if conditions is None:
+                return label
             filters: list[tuple[str, Value | list[Value]]] = []
             for op, bound in (("gte", lower), ("lt", upper)):
                 cutoff: int | float

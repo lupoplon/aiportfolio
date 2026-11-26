@@ -17,13 +17,20 @@ async def main():
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         sid = (await (await page.request.post(base + "/api/sessions")).json())["id"]
+        long_label = "W" * 26
         initial = {
             "view": "vintage",
             "metrics": ["issued_amount", "issued_loan_count"],
             "filters": [{"field": "product", "op": "eq", "value": "cash"}],
             "period_from": "2026-01-01",
             "period_to": "2026-03-01",
-            "groups": [{"field": "score", "kind": "bucket", "width": 100}],
+            "groups": [
+                {
+                    "field": "score",
+                    "kind": "bands",
+                    "bands": [{"label": long_label, "lower": 500, "upper": 600}],
+                }
+            ],
         }
         baseline = await page.request.post(
             base + "/api/analyze", data={"session_id": sid, "plan": initial}
@@ -48,7 +55,7 @@ async def main():
         await page.locator("#pairSecond").select_option("score")
         await page.locator("#pairsMetric").select_option("issued_amount")
         await page.get_by_role("button", name="Показать пары").click()
-        pair = page.locator("#tool-pairs table tbody tr").first
+        pair = page.locator("#tool-pairs table tbody tr").filter(has_text=long_label).first
         await expect(pair.get_by_role("button", name="Применить условия")).to_be_visible()
         async with page.expect_response(
             lambda res: res.url.endswith("/api/analyze") and res.request.method == "POST"
@@ -74,7 +81,11 @@ async def main():
         await page.locator("[data-view=segments]").click()
         await expect(page.locator("#table th").first).to_have_text("Сегмент")
         await expect(page.locator("#table th", has_text="₽")).to_be_visible()
-        await expect(page.locator("#chart [data-segment-label]")).to_have_count(1)
+        segment = page.locator("#chart [data-segment-label]")
+        await expect(segment).to_have_text(long_label)
+        assert await segment.evaluate(
+            "(box) => box.firstChild.scrollHeight <= Number(box.getAttribute('height'))"
+        )
         await expect(page.locator("#chart rect[data-metric]")).to_have_count(2)
         await expect(page.locator("#legend span.dot")).to_have_count(2)
         assert not errors, errors
