@@ -786,11 +786,18 @@ class Application:
                         )
                     ],
                 )
+            view_plan = (Plan.model_validate(existing.get("view_plan", existing["plan"]))
+                         if request.action == "update" else plan.model_copy(deep=True))
+            view_plan.metrics = list(plan.metrics)
+            view_plan.snapshot_id = None
             saved = plan.model_copy(deep=True)
             saved.snapshot_id = None  # rolling saved view; baseline result stays immutable
             if saved.view == "calendar":
                 saved.period_from = saved.period_to = None
             baseline_result = self.engine.run(saved)  # Validate before saving.
+            chart_metrics = request.chart_metrics
+            if chart_metrics is not None and not set(chart_metrics) <= {c["id"] for c in baseline_result["columns"]}:
+                raise ValueError("Выбрана неизвестная серия графика")
             last_period = max((row["period"] for row in baseline_result["rows"]), default=None)
             baseline = (
                 existing.get("baseline")
@@ -816,6 +823,8 @@ class Application:
                 request.name,
                 {
                     "plan": saved.model_dump(),
+                    "view_plan": view_plan.model_dump(),
+                    "chart_metrics": chart_metrics if chart_metrics is not None else (existing.get("chart_metrics") if request.action == "update" else None),
                     "baseline": baseline,
                     "metric_versions": {
                         m: self.repo.catalog.metrics[m]["version"] for m in saved.metrics
@@ -827,14 +836,14 @@ class Application:
             record = self.store.get(ns, request.name)
             if record is None:
                 raise ValueError("Мониторинг не найден")
-            saved = Plan.model_validate(record.value["plan"])
+            saved = Plan.model_validate(record.value.get("view_plan", record.value["plan"]))
             analysis = self.engine.run(saved)
             session["plan"] = saved.model_dump()
             session["snapshot_id"] = analysis["snapshot_id"]
             session["analysis_id"] = analysis["analysis_id"]
             self._save_session(session)
             self.current_results[sid] = analysis
-            return {"kind": "analysis", "analysis": analysis, "message": request.name}
+            return {"kind": "analysis", "analysis": analysis, "message": request.name, "chart_metrics": record.value.get("chart_metrics")}
         elif request.action == "delete":
             self.repo.get("monitor", request.name)  # Reject unknown targets before audit cleanup.
             self.store.put(ns, request.name, None)

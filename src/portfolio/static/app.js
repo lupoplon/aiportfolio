@@ -1,3 +1,6 @@
+const viewMetricChoices = new Map();
+let calculationFinished = Promise.resolve();
+let finishCalculation;
 const viewPeriods = new Map();
 let chartMetrics = null;
 let chartMetricsKey = null;
@@ -434,13 +437,24 @@ function renderPlan() {
   populateRiskActions();
   suggestMonitorName();
 }
+function rememberViewMetrics() {
+  if (!session || !plan) return;
+  viewMetricChoices.set(session.id+':'+plan.view,[...plan.metrics]);
+  try {localStorage.setItem('portfolio_metrics:'+session.id+':'+plan.view, JSON.stringify(plan.metrics));} catch {}
+}
 function accept(result) {
   if (result.plan) {
     plan = structuredClone(result.plan);
     session.plan = structuredClone(result.plan);
+    rememberViewMetrics();
   }
   if (result.session_revision !== undefined)
     session.revision = result.session_revision;
+  if (Array.isArray(result.chart_metrics)) {
+    chartMetrics = [...result.chart_metrics];
+    chartMetricsKey = "portfolio_chart:"+session.id+":"+plan.view;
+    try {localStorage.setItem(chartMetricsKey,JSON.stringify({metrics:chartMetrics,updatedAt:Date.now()}));} catch {}
+  }
   renderPlan();
   if (result.kind === "analysis") {
     anomalyOverlay = null;
@@ -496,6 +510,7 @@ async function calculate() {
     return;
   }
   calculating = true;
+  calculationFinished = new Promise(resolve => finishCalculation = resolve);
   let next = desired;
   try {
     while (next) {
@@ -523,6 +538,7 @@ async function calculate() {
     }
   } finally {
     calculating = false;
+    finishCalculation?.();
   }
 }
 async function refreshStatus() {
@@ -1574,6 +1590,7 @@ document.querySelectorAll("[data-view]").forEach(
     (b.onclick = () => {
       if (!plan) return;
       const previousMetric = chartMetrics?.[0];
+      rememberViewMetrics();
       viewPeriods.set(session.id + ":" + plan.view, [
         plan.period_from,
         plan.period_to,
@@ -1582,17 +1599,11 @@ document.querySelectorAll("[data-view]").forEach(
       [plan.period_from, plan.period_to] = viewPeriods.get(
         session.id + ":" + plan.view,
       ) || [null, null];
-      if (plan.view === "segments") {
-        plan.rank_metric = plan.metrics.includes(previousMetric)
-          ? previousMetric
-          : plan.metrics[0];
-      } else {
-        plan.metrics = structuredClone(
-          catalog.presets[plan.view === "calendar" ? "portfolio" : "overview"]
-            .metrics,
-        );
-        plan.rank_metric = null;
-      }
+      let savedMetrics=viewMetricChoices.get(session.id+':'+plan.view);
+      if (!savedMetrics) try {savedMetrics=JSON.parse(localStorage.getItem('portfolio_metrics:'+session.id+':'+plan.view));} catch {}
+      if (Array.isArray(savedMetrics) && savedMetrics.length && savedMetrics.every(id=>catalog.metrics[id])) plan.metrics=[...savedMetrics];
+      else if (plan.view !== 'segments') plan.metrics=structuredClone(catalog.presets[plan.view==='calendar'?'portfolio':'overview'].metrics);
+      plan.rank_metric=plan.view==='segments'?(plan.metrics.includes(previousMetric)?previousMetric:plan.metrics[0]):null;
       renderPlan();
       calculate();
     }),
@@ -1877,14 +1888,16 @@ $("monitorForm").onsubmit = async (e) => {
   if (!name) return;
   $("saveMonitor").disabled = true;
   try {
+    await calculationFinished;
     await action(
       {
         kind: "monitor",
         action: "save",
         name,
         comment: $("monitorComment").value.trim(),
+        chart_metrics: chartMetrics || [],
       },
-      "Сохранить текущий сегмент на мониторинг: " + name,
+      "Сохранить вид и создать мониторинг: " + name,
     );
     $("monitorName").value = "";
     $("monitorComment").value = "";

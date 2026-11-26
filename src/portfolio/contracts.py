@@ -261,6 +261,7 @@ class MonitorRequest(Strict):
     action: Literal["save", "open", "delete", "list", "recalculate", "update"]
     name: str = Field(default="", max_length=100)
     metrics: list[str] | None = None
+    chart_metrics: list[str] | None = Field(default=None, max_length=50)
     comment: str = Field(
         default="",
         max_length=2000,
