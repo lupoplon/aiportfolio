@@ -69,6 +69,8 @@ class SegmentRequest(Strict):
     analysis_id: str | None = None
     version: int = Field(default=1, ge=1)
     row: int = Field(default=0, ge=0)
+    alternative: int = Field(default=0, ge=0)
+    component: int | None = Field(default=None, ge=0)
     name: str = Field(default="", max_length=100)
 
 

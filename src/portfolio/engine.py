@@ -47,8 +47,9 @@ def condition_matches(value, op: str, expected) -> bool:
 
 
 class Engine:
-    def __init__(self, repository: Repository):
+    def __init__(self, repository: Repository, *, immutable=False):
         self.repo, self.c = repository, repository.catalog
+        self.immutable = immutable
 
     def overview(self) -> Plan:
         return Plan.model_validate(self.c.data["presets"]["overview"])
@@ -74,6 +75,8 @@ class Engine:
             if spec["type"] == "DATE":
                 item["values"] = sorted(known)
             fields[name] = item
+        decision = self.c.col("decision", "applications")
+        fields[decision] = {"type": "INTEGER", "values": [0, 1, 2], "application_only": True}
         return {
             "months": {
                 "vintage": sorted({month(row[self.c.col("origination_date")]) for row in loans}
@@ -103,7 +106,18 @@ class Engine:
             raise ValueError("Статистики на выдачу требуют винтажную ось")
         if len({g.field for g in plan.groups}) != len(plan.groups):
             raise ValueError("Поле группировки повторяется")
+        decision = c.col("decision", "applications")
         for item in [*plan.filters, *plan.groups, *plan.statistics]:
+            if item.field == decision:
+                if plan.statistics or not all(c.metrics[mid]["family"] == "application" for mid in plan.metrics):
+                    raise ValueError("Отбор по решению доступен для метрик заявок")
+                if hasattr(item, "kind") and item.kind != "category":
+                    raise ValueError("Решение группируется по исходу заявки")
+                if hasattr(item, "op"):
+                    values = item.value if isinstance(item.value, list) else [item.value]
+                    if item.op not in {"eq", "ne", "in", "not_in"} or any(value not in (0, 1, 2) for value in values):
+                        raise ValueError("Выберите один из трёх исходов заявки")
+                continue
             _, spec = c.field(item.field)
             if spec.get("present") is False:
                 raise ValueError("FIELD_ABSENT: поле отсутствует в этом снимке: " + item.field)
@@ -170,6 +184,8 @@ class Engine:
         ]
 
     def _load(self):
+        if self.immutable and hasattr(self, "coverage"):
+            return
         self.loans = self._rows("loans")
         self.history = defaultdict(dict)
         for row in self._rows("monthly"):
@@ -203,6 +219,9 @@ class Engine:
         if value is None:
             return record(getattr(self, "null_labels", {}).get(group.field, "Unknown"), [("is_null", None)])
         if group.kind == "category":
+            if group.field == self.c.col("decision", "applications"):
+                labels = self.c.tables["applications"]["fields"]["decision"].get("value_labels", {})
+                return record(labels.get(str(value), str(value)), [("eq", value)])
             return record(str(value), [("eq", value)])
         if group.kind == "bucket":
             assert group.width is not None
@@ -371,7 +390,7 @@ class Engine:
             }[op](values)
         return result | {"value": value}
 
-    def run(self, plan: Plan, *, group_table: bool = False) -> dict:
+    def run(self, plan: Plan, *, group_table: bool = False, research_details: bool = False) -> dict:
         self.validate(plan)
         self._load()
         selected = self.selected(plan)
@@ -379,6 +398,7 @@ class Engine:
         has_applications = any(c.metrics[mid]["family"] == "application" for mid in plan.metrics)
         has_loans = any(c.metrics[mid]["family"] != "application" for mid in plan.metrics) or bool(plan.statistics)
         application_date = c.col("application_date", "applications")
+        decision = c.col("decision", "applications")
         applications = []
         if has_applications:
             from .application_metrics import select
@@ -399,8 +419,22 @@ class Engine:
             if (not plan.period_from or dt >= month(plan.period_from))
             and (not plan.period_to or dt <= month(plan.period_to))
         ]
+        application_period = None
+        if has_applications and plan.period_from and plan.period_to:
+            start, end = month(plan.period_from), month(plan.period_to)
+            observed = {month(row[application_date]) for row in applications}
+            missing = []
+            current = start
+            while current <= end:
+                if current not in observed:
+                    missing.append(current)
+                if current == end:
+                    break
+                current = add_month(current, 1)
+            application_period = {"from": start, "to": end, "missing_months": missing}
         if group_table and plan.view == "calendar":
             dates = dates[-1:]
+        observed_period = [dates[0], dates[-1]] if dates else []
         if plan.view == "segments":
             selected = [r for r in selected if month(r[c.col("origination_date")]) in dates]
             if plan.mature_only:
@@ -415,7 +449,11 @@ class Engine:
                     if all(mob(r[c.col("origination_date")], self.coverage) >= h for h in horizons)
                 ]
             dates = [self.coverage]
+        from .vintage_forecast import ACTUAL, FORECAST, load_model, measure as measure_forecast
+
         metric_specs = [(mid, c.metrics[mid]) for mid in plan.metrics]
+        forecast_requested = FORECAST in plan.metrics
+        forecast_model = load_model(plan.forecast_model_version, self.repo.metadata()["coverage"]) if forecast_requested else None
         statistic_specs = [(f"stat:{s.field}:{s.op}:{s.q:g}", s) for s in plan.statistics]
         columns = [
             {
@@ -427,7 +465,7 @@ class Engine:
         if plan.view == "segments":
             columns = []
         columns += [
-            {"id": g.field, "title": c.field(g.field)[1].get("title", g.field), "unit": "category"}
+            {"id": g.field, "title": c.field(g.field, "applications" if g.field == decision else "loans")[1].get("title", g.field), "unit": "category"}
             for g in plan.groups
         ]
         columns += [
@@ -477,7 +515,7 @@ class Engine:
                 application_buckets.setdefault(key, []).append(application)
                 buckets.setdefault(key, [])
             grouped = defaultdict(list)
-            for loan in population:
+            for loan in population if has_loans else []:
                 grouped[tuple(self._label(loan, g, group_conditions) for g in plan.groups)].append(loan)
             if not plan.groups:
                 grouped[()] = population
@@ -488,8 +526,16 @@ class Engine:
             from .application_metrics import measure as measure_applications
 
             app_members = application_buckets.get((at, key), []) if app_members is None else app_members
-            evidence = {mid: measure_applications(app_members, spec, c) if spec["family"] == "application"
-                        else self.measure(loans, spec, at, plan) for mid, spec in metric_specs}
+            evidence = {}
+            for mid, spec in metric_specs:
+                if mid == FORECAST:
+                    evidence[mid] = measure_forecast(self, loans, forecast_model)
+                elif spec["family"] == "application":
+                    evidence[mid] = measure_applications(app_members, spec, c)
+                else:
+                    evidence[mid] = self.measure(loans, spec, at, plan)
+                    if mid == ACTUAL and forecast_requested and evidence[mid]["status"] == "PRELIMINARY":
+                        evidence[mid].update(value=None, status="IMMATURE_COHORT")
             evidence.update(
                 {mid: self.statistic(loans, s.field, s.op, s.q) for mid, s in statistic_specs}
             )
@@ -500,6 +546,15 @@ class Engine:
                 "_sample": len(app_members) if has_applications and not has_loans else len(loans),
                 "_evidence": evidence,
             }
+            if research_details and has_loans:
+                principal = c.col("original_principal_amount")
+                row["_research"] = {"issued": sum(loan[principal] or 0 for loan in loans)}
+                for mid, spec in metric_specs:
+                    if (spec.get("threshold") is not None
+                            and spec["family"] in {"stock", "point", "cumulative"}):
+                        bad = self.measure(loans, spec | {"op": "bad_count"}, at, plan)
+                        row["_research"]["bad_count"] = bad["value"]
+                        break
             if group_conditions is not None:
                 row["_conditions"] = [
                     condition for group, value in zip(plan.groups, key)
@@ -627,6 +682,8 @@ class Engine:
             "columns": columns,
             "rows": rows,
             "changes": changes,
+            **({"observed_period": observed_period} if plan.view == "segments" else {}),
+            **({"application_period": application_period} if application_period else {}),
             "coverage": self.repo.metadata()["coverage"],
             "revision": self.repo.metadata()["revision"],
             "top_membership": membership,

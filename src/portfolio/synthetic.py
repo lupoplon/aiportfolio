@@ -74,7 +74,14 @@ def chronological_sources(
                     "new_repeat": "new" if low_score else "repeat",
                     "policy_version": "v1",
                 }
+                amount, term = 100000, 24
                 if anomalies:
+                    common["borrower_age"] = rng.randrange(19, 64)
+                    term = rng.choice([12, 24, 36, 48])
+                    if group == 1 and j >= 40:
+                        # Vary exposure in the comparison population while keeping the
+                        # named control cohorts and their reference rates reproducible.
+                        amount = rng.choice([14000, 36000, 62000, 98000, 161000, 371000])
                     if group == 2:
                         common["partner_id"] = "P_SCORE"
                     elif group == 3 and 1 <= j <= 10:
@@ -90,9 +97,9 @@ def chronological_sources(
                         loan_id="L" + ident,
                         application_id="A" + ident,
                         origination_date=origin,
-                        original_principal_amount=100000,
+                        original_principal_amount=amount,
                         interest_rate=0.24,
-                        original_term_months=24,
+                        original_term_months=term,
                         sales_point="POS-" + partner if channel == "partner" else None,
                     )
                 )
@@ -131,7 +138,7 @@ def chronological_sources(
                             "snapshot_date": end.isoformat(),
                             "principal_balance": 0
                             if closed
-                            else round(100000 * max(0.25, 1 - age / 20), 2),
+                            else round(amount * max(0.25, 1 - age / 20), 2),
                             "days_past_due": 0 if closed else dpd,
                             "status": c.data["closed_status"]
                             if closed
@@ -220,6 +227,7 @@ def source_snapshots(per_group=200, seed=42, *, separate_features=False):
     """One application/credit/feature file plus monthly and overdue journals."""
     import hashlib
 
+    from .customer_demo import COLUMNS, customer_columns, june_facts
     from .preparation import encode_csv
 
     result = {}
@@ -271,9 +279,21 @@ def source_snapshots(per_group=200, seed=42, *, separate_features=False):
             for row in tables[kind]:
                 for name in attributes:
                     row.pop(name, None)
-        by_application = {row["application_id"]: row for row in tables.pop("loans")}
-        tables["applications"] = [row | by_application.get(row["application_id"], {})
-                                  for row in tables["applications"]]
+        june = june_facts(tables["monthly"], episodes)
+        by_application = {
+            row["application_id"]: (i, row) for i, row in enumerate(tables.pop("loans"), 1)
+        }
+        enriched = []
+        for app, feature in zip(tables["applications"], features, strict=True):
+            entry = by_application.get(app["application_id"])
+            if entry is None:
+                enriched.append(app | dict.fromkeys(COLUMNS))
+                continue
+            i, loan = entry
+            customer = customer_columns(loan, feature, i, seed, june)
+            feature["region"] = customer["Регион"]
+            enriched.append(app | loan | {"sales_point": customer["Точка продаж"]} | customer)
+        tables["applications"] = enriched
         files = {}
         for kind, rows in tables.items():
             fields = list(dict.fromkeys(key for row in rows for key in row))
@@ -333,7 +353,7 @@ def write_demo(output, per_group=200, seed=42, *, separate_features=False):
             "Описание аномалий и последовательности — в ../SYNTHETIC_WALKTHROUGH.md.\n",
             encoding="utf-8",
         )
-    for name in ("SYNTHETIC_WALKTHROUGH.md", "UPLOAD_FORMAT.md"):
+    for name in ("SYNTHETIC_WALKTHROUGH.md", "SYNTHETIC_CUSTOMER_FIELDS.md", "UPLOAD_FORMAT.md"):
         path = Path(__file__).resolve().parents[2] / "docs" / name
         if path.exists():
             (output / name).write_bytes(path.read_bytes())

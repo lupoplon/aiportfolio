@@ -1,27 +1,31 @@
 <!doctype html>
 <html lang="ru">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Подготовка данных · Портфель</title><link rel="stylesheet" href="/static/app.css">
-<link rel="stylesheet" href="/static/prepare.css"></head>
-<body><header><a class="brand" href="/">Портфель</a><div class="header-tools"><a href="/configure">Определения</a><a href="/">← К анализу</a><a href="/help/upload">Формат данных</a></div></header>
-<main class="prep-main"><div class="page-title"><div><h1>Подготовка данных</h1>
+<title>Загрузка данных · Портфель</title><link rel="stylesheet" href="/static/app.css?v=stable-workspace-navigation">
+<link rel="stylesheet" href="/static/prepare.css?v=upload-first-file"></head>
+<body><header class="workspace-header"><a class="brand" href="/">Портфель</a><nav class="workspace-nav" aria-label="Рабочая область"><a href="/">Анализ данных</a></nav></header>
+<main class="prep-main"><div class="page-title"><div><h1>Загрузка данных</h1>
 <p>Загрузите единую таблицу и истории → проверьте колонки → соберите и опубликуйте витрину.</p></div></div>
 <section class="panel"><h2>1. Набор исходных файлов</h2>
 <p>Один набор — согласованная история на дату среза. Новые загрузки здесь ещё не меняют портфель и мониторинги.</p>
-<div class="prep-controls"><label>Набор<select id="batches"></select></label>
-<form id="newBatch"><label>Название нового набора<input id="batchName" required maxlength="100" placeholder="Июнь 2026"></label><button type="submit">Создать набор</button></form></div>
+<div class="prep-controls"><label>Набор<select id="batches"></select></label><button id="deleteBatch" type="button" disabled>Удалить набор</button>
+<form id="newBatch"><label>Название нового набора (необязательно)<input id="batchName" maxlength="100" placeholder="По дате среза, если оставить пустым"></label><button type="submit">Создать набор</button></form></div>
+<p id="status" role="status" aria-live="polite"></p>
 </section>
 <section class="panel"><h2>2. Загрузка частей</h2><p>Три части: заявки с выдачами и признаками, срезы портфеля и просрочки. Поддерживаются Excel (.xlsx), Parquet и CSV. В Excel с несколькими листами выберите нужный лист. Признаки и БКИ можно загрузить отдельно.</p>
 <div id="sources" class="prep-sources"></div></section>
-<section class="panel"><h2>3. Колонки</h2>
+<details class="panel prep-columns"><summary>3. Колонки</summary>
 <p>Проверьте типы и единицы новых признаков, включите их в анализ. Один флажок «Использовать в анализе» включает признак в фильтры, разрезы и поиск сегментов. Сам поиск при этом не запускается. Системные идентификаторы не участвуют в переборе. Известные системные роли сохраняют зарегистрированный тип.</p>
-<p id="columnStatus"></p><div class="prep-table"><table id="columns"></table></div>
+<p id="columnStatus"></p>
+<div class="prep-table"><table id="columns"></table></div>
 <button id="saveColumns" disabled>Сохранить настройки колонок</button>
-</section>
+</details>
 <section class="panel"><h2>4. Сборка витрины</h2>
 <p>Одна строка единой таблицы — одна заявка и максимум один кредит. Срезы и просрочки относятся к loan_id, отдельные признаки — к application_id. Повторы и ошибки обрабатываются по правилам очистки. Некорректные основные факты исключаются, дефекты признаков становятся пропусками. Решения видны в журнале.</p>
-<button id="build" class="primary" disabled>Собрать витрину</button>
-<p id="status" role="status" aria-live="polite"></p><div id="builds"></div>
+<div class="prep-actions"><button id="build" class="primary" disabled>Собрать витрину</button>
+<button id="publishBuild" class="primary" disabled>Передать в анализ и обновить мониторинги</button></div>
+<p id="publishHint" class="muted"></p>
+<div id="builds"></div>
 </section>
 <details class="panel"><summary>Какие поля нужны</summary>
 <p>Заявки и выдачи: application_id, customer_id, application_date, decision, product. При decision=2 нужны loan_id, origination_date, original_principal_amount, interest_rate, original_term_months. При decision=0/1 кредитные поля пустые. Обычные и БКИ-признаки можно добавить сюда же; БКИ-колонки называются отдельно, например bki__score.</p>
@@ -30,4 +34,4 @@
 <p>Признаки и БКИ: application_id и колонки признаков. Одна строка на анкету; при наличии as_of она должна быть не позже заявки. Имена и пропуски сохраняются. БКИ не подменяет внутренний скор.</p>
 <p>В анализ переходят зарегистрированные поля. Новые колонки сохраняются в витрине и видны выше. Для использования включите их в анализ на экране «Колонки». Расшифровки кодов показываются из общего каталога полей.</p>
 <p>Даты: YYYY-MM-DD. Суммы: рубли, максимум два знака после запятой. Пустая ячейка — пропуск. Пропущенные наблюдения не заполняются нулём или прошлым значением.</p>
-</details></main><script type="module" src="/static/prepare.js"></script></body></html>
+</details></main><script type="module" src="/static/prepare.js?v=publication-progress"></script></body></html>

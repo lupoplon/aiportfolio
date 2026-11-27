@@ -37,6 +37,9 @@ class Repository:
         published = self.db.execute("SELECT value FROM workspace_catalog WHERE id=1").fetchone()
         if published:
             self.catalog = Catalog(data=json.loads(published[0]))
+            forecast = catalog.metrics.get("npl30_4mob_account_forecast")
+            if forecast:
+                self.catalog.metrics.setdefault("npl30_4mob_account_forecast", forecast)
         catalog = self.catalog
         self._ensure_fact_schema(catalog)
         self.db.executescript("""

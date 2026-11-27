@@ -3,7 +3,7 @@
 from .identity import canonical
 
 
-def compare_saved_view(definition, evaluation):
+def compare_saved_view(definition, evaluation, name=None):
     baseline = definition.get("baseline")
     data = evaluation.get("analysis")
     result = {"status": "NOT_EVALUATED", "rows": [], "message": "Мониторинг ещё не пересчитан."}
@@ -58,7 +58,7 @@ def compare_saved_view(definition, evaluation):
             rows.append(
                 {
                     "segment": " × ".join(str(old.get(g["field"], "Unknown")) for g in groups)
-                    or "Весь портфель",
+                    or ((name or "Текущий отбор") if definition["plan"].get("filters") else "Весь портфель"),
                     "metric": metric,
                     "before": old[metric],
                     "after": now[metric],

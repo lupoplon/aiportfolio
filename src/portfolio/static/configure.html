@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Определения · Портфель</title><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/prepare.css"><link rel="stylesheet" href="/static/configure.css"></head>
-<body><header><a class="brand" href="/">Портфель</a><div class="header-tools"><a href="/">← К анализу</a><a href="/prepare">Данные и колонки</a></div></header>
+<title>Определения · Портфель</title><link rel="stylesheet" href="/static/app.css?v=npl-groups"><link rel="stylesheet" href="/static/prepare.css?v=upload-first-file"><link rel="stylesheet" href="/static/configure.css"></head>
+<body><header class="workspace-header"><a class="brand" href="/">Портфель</a><nav class="workspace-nav" aria-label="Рабочая область"><a href="/">Анализ данных</a><a href="/prepare">Загрузка данных</a></nav></header>
 <main class="prep-main"><h1>Определения</h1><p>Настройте расчёт отдельно от исследования. Черновик → предварительный расчёт → публикация версии. Текущий анализ изменится только после явного применения.</p>
 <p id="notice" role="status" aria-live="polite"></p>
 <section class="panel"><h2>1. Новое определение</h2><form id="definitionForm">
@@ -17,4 +17,4 @@
 <p>Доли задаются числом: 0.05 = 5%. Новый вычислительный метод требует регистрации и тестов в коде. Проверки не активируют мониторинг.</p><button type="submit" class="primary">Сохранить черновик</button></form></section>
 <section class="panel"><h2>2. Предварительный расчёт</h2><p id="selection">Выберите черновик из списка ниже.</p><div class="definition-grid"><label>Вид<select id="view"><option value="calendar">Динамика портфеля</option><option value="vintage">Винтажи</option><option value="segments">Сегменты</option></select></label><label>Метрика для разбиения / сегмента<select id="previewMetric"></select></label></div><p>Предпросмотр использует текущий опубликованный снимок и весь период. Он не меняет рабочий анализ.</p><button id="preview" disabled>Рассчитать черновик</button><button id="publish" disabled>Опубликовать эту версию</button><div id="previewResult" class="prep-table"></div></section>
 <section class="panel"><h2>3. Опубликованные версии и черновики</h2><p>«Копировать» заполняет форму: изменения сохраняются новым черновиком. «Применить» использует текущий рабочий план; метрика выбирается на снимке публикации, другие определения — на снимке текущего анализа.</p><div id="definitions"></div></section>
-</main><script type="module" src="/static/configure.js"></script></body></html>
+</main><script type="module" src="/static/configure.js?v=npl-groups"></script></body></html>

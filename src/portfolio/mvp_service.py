@@ -3,6 +3,7 @@
 from .analysis_tools import AnalysisToolCall
 from .archive import canonical
 from .contracts import Condition, Plan
+from .result_presentation import metric_value, number, segment_message
 
 
 def dispatch(app, sid, request):
@@ -49,12 +50,25 @@ def dispatch(app, sid, request):
             raise ValueError("Строка анализа не найдена")
         row = artifact["rows"][request.row]
         if request.action == "evidence":
+            metric = artifact.get("metric")
+            unit = (app.archive.engine(artifact["snapshot_id"]).c.metrics[metric]["unit"]
+                    if metric and ("benchmark" in row or row.get("dates")) else None)
             return {
                 "kind": "segment",
                 "data": artifact,
-                "message": "Точные сохранённые свидетельства.",
+                "message": segment_message(row, unit) if unit else "Открыт сохранённый результат.",
             }
         predicate = row.get("predicate")
+        if request.alternative:
+            alternatives = row.get("alternatives", [])
+            if request.alternative > len(alternatives):
+                raise ValueError("Вариант условия не найден")
+            predicate = alternatives[request.alternative - 1]["predicate"]
+        if request.component is not None:
+            components = row.get("decomposition", {}).get("components", [])
+            if request.alternative or request.component >= len(components) or not components[request.component].get("predicate"):
+                raise ValueError("Подгруппа не найдена")
+            predicate = [*(predicate or []), *components[request.component]["predicate"]]
         if not predicate:
             raise ValueError("У строки нет канонического предиката")
         base = Plan.model_validate(artifact["provenance"]["plan"]["base_plan"])
@@ -63,7 +77,8 @@ def dispatch(app, sid, request):
             base.metrics = [artifact["metric"]]
             base.rank_metric = None
             base.mature_only = True
-            base.filters += [Condition.model_validate(f) for f in predicate]
+            filters = {canonical(f): f for f in [*[x.model_dump() for x in base.filters], *predicate]}
+            base.filters = [Condition.model_validate(f) for f in filters.values()]
             return app.analyze(sid, base, _from_turn=True)
         selected = {canonical(f): f for f in [*[x.model_dump() for x in base.filters], *predicate]}
         saved = app.archive.save_segment(request.name, list(selected.values()), request.analysis_id)
@@ -109,10 +124,13 @@ def dispatch(app, sid, request):
     if request.kind != "sample" and getattr(request, "actions", None):
         session["plan"] = plan.model_dump()
     app._save_session(session)
-    return {
-        "kind": request.kind,
-        "data": data,
-        "message": "Расчёт выполнен по snapshot "
-        + snapshot[:12]
-        + ". Связь описательная, не причинная.",
-    }
+    message = "Результат расчёта открыт."
+    if request.kind == "early_warning" and data["rows"]:
+        row = next((item for item in data["rows"] if item["flag"]), data["rows"][0])
+        age = row["current_mob"]
+        title = app.archive.engine(snapshot).c.metric_title(data["metric"])
+        message = (f"{title} на MOB{age} — {metric_value(row['early_metric']['value'], 'ratio')} "
+                   f"({number(row['sample_n'])} договоров). Ориентир на MOB{age} — "
+                   f"{metric_value(row['reference']['value'], 'ratio')} "
+                   f"({number(row['comparison_n'])} договоров).")
+    return {"kind": request.kind, "data": data, "message": message}

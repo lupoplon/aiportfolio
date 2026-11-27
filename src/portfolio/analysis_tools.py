@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import Field, model_validator
 
 from .anomalies import evaluate
-from .contracts import AnalysisRequest, AnomalyRequest, ComparisonRequest, Plan, Rule, Strict
+from .contracts import AnalysisRequest, AnomalyRequest, ComparisonRequest, Group, Plan, Rule, Strict
 from .mvp_contracts import (
     DiscoveryRequest,
     EarlyRequest,
@@ -28,6 +28,35 @@ class GroupTableRequest(ScopedRequest):
     kind: Literal["group_table"]
 
 
+class AttributeCardsRequest(ScopedRequest):
+    kind: Literal["attribute_cards"]
+    features: list[Group] = Field(min_length=1, max_length=200)
+
+
+class PairRankRequest(ScopedRequest):
+    kind: Literal["pair_rank"]
+    features: list[Group] = Field(min_length=2, max_length=8)
+    min_n: int = Field(default=50, ge=10)
+
+
+class RiskTreeRequest(ScopedRequest):
+    kind: Literal["risk_tree"]
+    depth: int = Field(default=4, ge=1, le=6)
+    min_leaf: int = Field(default=50, ge=10, le=10000)
+
+
+class ForecastSignalsRequest(ScopedRequest):
+    kind: Literal["forecast_signals"]
+    threshold: float = Field(default=0.08, ge=0, le=1)
+    min_n: int = Field(default=200, ge=30)
+
+
+class ForecastCompareRequest(ScopedRequest):
+    kind: Literal["forecast_compare"]
+    analysis_id: str
+    row: int = Field(ge=0)
+
+
 class ToolBudget(Strict):
     max_rows: int = Field(default=10000, ge=1, le=10000)
     max_candidates: int = Field(default=100, ge=1, le=100)
@@ -38,6 +67,11 @@ class AnalysisToolCall(Strict):
     operation: Annotated[
         AnalysisRequest
         | GroupTableRequest
+        | RiskTreeRequest
+        | PairRankRequest
+        | AttributeCardsRequest
+        | ForecastSignalsRequest
+        | ForecastCompareRequest
         | SampleRequest
         | DiscoveryRequest
         | TrendRequest
@@ -100,6 +134,11 @@ class AnalysisTools:
                 for kind in (
                     "analysis",
                     "group_table",
+                    "risk_tree",
+                    "pair_rank",
+                    "attribute_cards",
+                    "forecast_signals",
+                    "forecast_compare",
                     "sample",
                     "comparison",
                     "anomaly",
@@ -126,7 +165,8 @@ class AnalysisTools:
         }
         if len(pins) > 1:
             raise ValueError("Противоречивые snapshot_id")
-        snapshot = next(iter(pins)) if pins else self.app.archive.latest()
+        snapshot = (next(iter(pins)) if pins else self.app.archive.current()
+                    if call.operation.kind == "forecast_signals" else self.app.archive.latest())
         value = call.model_dump() | {"snapshot_id": snapshot}
         if plan is not None:
             value["plan"] = plan.model_dump()
@@ -140,15 +180,27 @@ class AnalysisTools:
         request = call.operation
         if request.kind == "analysis":
             data = engine.run(pinned)
-        elif request.kind == "group_table":
-            if len(pinned.metrics) != 1 or not 1 <= len(pinned.groups) <= 2 or pinned.statistics:
-                raise ValueError("Выберите одну метрику и один или два признака")
-            view = "calendar" if pinned.view == "calendar" else "segments"
-            grouped = pinned.model_copy(update={
-                "view": view, "top_n": None, "rank_metric": None,
-                "rank_date": None, "contribution": False,
-            })
-            data = engine.run(grouped, group_table=True)
+        elif request.kind in {"group_table", "pair_rank", "attribute_cards"}:
+            from .research_views import attribute_cards, group_result, rank_pairs
+
+            if request.kind == "group_table":
+                data = group_result(engine, pinned)
+            elif request.kind == "attribute_cards":
+                data = attribute_cards(engine, pinned, request, call.budget.max_rows)
+            else:
+                data = rank_pairs(engine, pinned, request)
+        elif request.kind == "risk_tree":
+            from .risk_tree import risk_tree
+
+            data = risk_tree(engine, pinned, request)
+        elif request.kind == "forecast_signals":
+            from .vintage_forecast import signals
+
+            data = signals(engine, pinned, request)
+        elif request.kind == "forecast_compare":
+            from .vintage_forecast import compare
+
+            data = compare(self.app, engine, call.snapshot_id, request)
         elif request.kind == "comparison":
             data = self.app.compare(pinned, request, engine=engine)
         elif request.kind == "anomaly":
@@ -172,6 +224,19 @@ class AnalysisTools:
                 else {"base_plan": pinned.model_dump(), "request": request.model_dump()}
             )
             artifact = self.app.archive.persist(provenance, snapshot, data)
+            if request.kind == "forecast_signals":
+                from .identity import digest
+
+                known = {item["name"] for item in self.app.repo.objects("forecast_view")}
+                for index, row in enumerate(data["rows"]):
+                    if row["forecast"] is None:
+                        continue
+                    identity = digest([snapshot, row["rule_id"], row["period"], row["prediction"]["basis_id"]])
+                    if identity not in known:
+                        self.app.repo.save("forecast_view", identity, {
+                            "analysis_id": artifact["analysis_id"], "index": index,
+                        })
+                        known.add(identity)
             return {"kind": request.kind, "plan": plan.model_dump(), "data": artifact}
 
 
@@ -202,10 +267,13 @@ def execute_read_operation(engine, plan, request):
         }
         if source == "applications":
             allowed.update(c.dimensions())
+            allowed.update(c.col(role, "applications") for role in ("decision", "application_date"))
             allowed.add(c.col("loan_id"))
         if len(set(columns)) != len(columns) or not set(columns) <= allowed:
             raise ValueError("Недопустимые колонки sample")
         for f in plan.filters:
+            if source == "applications" and f.field == c.col("decision", "applications"):
+                continue
             c.field(f.field, "loans" if source == "applications" else source)
         from .data import mob, month
         from .engine import condition_matches

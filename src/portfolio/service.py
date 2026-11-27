@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypedDict
 
+from .result_presentation import analysis_message
 from .anomalies import evaluate
 from .contracts import MetricsAction, Plan, Rule, validate_request
 from .engine import condition_matches
@@ -48,6 +49,7 @@ class Application:
         self.ci_method = os.getenv("ANOMALY_CI_METHOD", "student_t_95")
         self.retention_days = int(os.getenv("SESSION_RETENTION_DAYS", "150"))
         self.monitor_results = {}
+        self.publication_progress = {}
         self.current_results = {}
         self.responses = {}
         repo.db.executescript("""
@@ -421,6 +423,8 @@ class Application:
             first_trace = self.repo.db.execute("SELECT COALESCE(MAX(id),0) FROM traces").fetchone()[
                 0
             ]
+            analysis_seconds = 0.0
+            execution_trace_id = None
             try:
                 state = {
                     "session_id": sid,
@@ -430,7 +434,14 @@ class Application:
                     "from_model": proposal is None,
                 }
                 state.update(self._plan(state))
-                state.update(self._execute(state))
+                execution_trace_id = self.repo.db.execute(
+                    "SELECT COALESCE(MAX(id),0) FROM traces"
+                ).fetchone()[0]
+                execution_started = time.monotonic()
+                try:
+                    state.update(self._execute(state))
+                finally:
+                    analysis_seconds = time.monotonic() - execution_started
                 self.checkpointer.record(sid, {"completed": True})
                 response = self.responses.pop(sid)
                 status = "success"
@@ -450,32 +461,40 @@ class Application:
             session["last_kind"] = response["kind"]
             session["revision"] += 1
             self._save_session(session)
+            elapsed = round(time.monotonic() - started, 3)
+            llm_calls = []
+            for trace_id, raw in self.repo.db.execute(
+                "SELECT id,value FROM traces WHERE id>? AND session_id=?", (first_trace, sid)
+            ):
+                event = json.loads(raw)
+                if event.get("kind") == "llm" or (
+                    event.get("kind") == "llm_error" and not event.get("usage_recorded")
+                ):
+                    llm_calls.append(event)
+                    if execution_trace_id is not None and trace_id > execution_trace_id:
+                        analysis_seconds -= event.get("seconds", 0)
+            analysis_seconds = round(max(0, analysis_seconds), 3)
             self.active_session = sid
             self.trace(
                 {
                     "kind": "turn",
                     "status": status,
-                    "seconds": round(time.monotonic() - started, 3),
+                    "seconds": elapsed,
+                    "analysis_seconds": round(analysis_seconds, 3),
                     "error": response.get("message") if status == "rejected" else None,
                 }
             )
             self.active_session = None
-            calls = [
-                json.loads(r[0])
-                for r in self.repo.db.execute(
-                    "SELECT value FROM traces WHERE id>? AND session_id=?", (first_trace, sid)
-                )
-            ]
-            llm_calls = [
-                e
-                for e in calls
-                if e.get("kind") == "llm" or (e.get("kind") == "llm_error" and e.get("usage"))
-            ]
             total = sum((e.get("usage") or {}).get("total_tokens", 0) for e in llm_calls)
             response["usage"] = {
                 "total_tokens": total if llm_calls else None,
                 "partial": any(e.get("usage") is None for e in llm_calls),
                 "model_calls": len(llm_calls),
+                "timing": {
+                    "total_seconds": elapsed,
+                    "model_seconds": round(sum(event.get("seconds", 0) for event in llm_calls), 3),
+                    "analysis_seconds": round(analysis_seconds, 3),
+                },
             }
             if total > int(os.getenv("BUDGET", "16384")):
                 response["usage_warning"] = (
@@ -584,6 +603,8 @@ class Application:
                 }
             )
             analysis = self.engine.run(executed)
+            result_catalog = self.archive.engine(analysis["snapshot_id"]).c
+            message = analysis_message(analysis, plan.model_dump(), result_catalog)
             session["plan"] = new.model_dump()
             session["snapshot_id"] = analysis["snapshot_id"]
             session["analysis_id"] = analysis["analysis_id"]
@@ -592,7 +613,7 @@ class Application:
             result = {
                 "kind": "analysis",
                 "analysis": analysis,
-                "message": f"Рассчитано {len(analysis['rows'])} строк. Покрытие: {analysis['coverage']}.",
+                "message": message,
             }
         elif request.kind == "sql":
             snapshot = plan.snapshot_id or session.get("snapshot_id")
@@ -718,7 +739,7 @@ class Application:
         columns = [
             {
                 "id": g.field,
-                "title": engine.c.field(g.field)[1].get("title", g.field),
+                "title": engine.c.field(g.field, "applications" if g.field == engine.c.col("decision", "applications") else "loans")[1].get("title", g.field),
                 "unit": "category",
             }
             for g in plan.groups
@@ -897,7 +918,7 @@ class Application:
             | {
                 "evaluation": self.monitor_results.get(item["name"], {"status": "NOT_EVALUATED"}),
                 "comparison": compare_saved_view(
-                    item["value"], self.monitor_results.get(item["name"], {})
+                    item["value"], self.monitor_results.get(item["name"], {}), item["name"]
                 ),
             }
             for item in self.repo.objects("monitor")
@@ -905,26 +926,38 @@ class Application:
 
     def publish_preparation(self, build_id):
         with self.repo.lock:
-            catalog = self.preparation.publication_catalog(build_id)
-            metadata = self.repo.metadata()
-            if (metadata.get("quality", {}).get("build_id") == build_id
-                    and catalog.data == self.repo.catalog.data):
-                # The current immutable build is already installed. Resume pending
-                # events, but do not parse and replace all facts a second time.
-                if any(item["name"] not in self.monitor_results for item in self.repo.objects("monitor")):
-                    self.recalculate()
-                self.monitoring.drain()
-                return metadata | {"monitors": self.monitors()}
-            return self.upload(
-                self.preparation.publication_bundle(build_id),
-                replace=True, quality=self.preparation.publication_quality(build_id),
-                catalog=catalog,
-            )
+            self.publication_progress[build_id] = "publishing"
+            try:
+                return self._publish_preparation(build_id)
+            finally:
+                self.publication_progress.pop(build_id, None)
 
-    def upload(self, content, *, replace=False, quality=None, catalog=None):
+    def _publish_preparation(self, build_id):
+        self.preparation.require_attached_build(build_id)
+        catalog = self.preparation.publication_catalog(build_id)
+        metadata = self.repo.metadata()
+        if (metadata.get("quality", {}).get("build_id") == build_id
+                and catalog.data == self.repo.catalog.data):
+            self.publication_progress[build_id] = "monitoring"
+            # The current immutable build is already installed. Resume pending
+            # events, but do not parse and replace all facts a second time.
+            if any(item["name"] not in self.monitor_results for item in self.repo.objects("monitor")):
+                self.recalculate()
+            self.monitoring.drain()
+            return metadata | {"monitors": self.monitors(), "already_published": True}
+        return self.upload(
+            self.preparation.publication_bundle(build_id),
+            replace=True, quality=self.preparation.publication_quality(build_id),
+            catalog=catalog, publication_id=build_id,
+        )
+
+    def upload(self, content, *, replace=False, quality=None, catalog=None, publication_id=None):
         with self.repo.lock:
             metadata = self.repo.upload(content, replace=replace, quality=quality, catalog=catalog)
             self.engine.c = self.repo.catalog
+            if publication_id is not None:
+                self.publication_progress[publication_id] = "monitoring"
+                self.monitor_results.clear()
             self.recalculate()
             self.monitoring.drain()
             self.current_results.clear()

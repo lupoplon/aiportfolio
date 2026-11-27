@@ -1,3 +1,5 @@
+import {applyMetricPresentation, metricGroups, setMetricOptions} from "./metric-presentation.js?v=npl-groups";
+
 const viewMetricChoices = new Map();
 let calculationFinished = Promise.resolve();
 let finishCalculation;
@@ -62,15 +64,24 @@ async function api(path, options = {}) {
     }
   }
   labels(data);
-  return data;
+  return applyMetricPresentation(data);
 }
 function fieldSpec(name) {
-  return Object.values(catalog.tables.loans.fields).find(
-    (f) => f.name === name,
-  );
+  return Object.values(catalog.tables.loans.fields).find(f => f.name === name)
+    || Object.values(catalog.tables.applications.fields).find(f => f.name === name);
 }
 function label(name) {
-  return fieldSpec(name)?.title || name;
+  if (name === decisionField()) return "Решение по заявке";
+  const field = fieldSpec(name);
+  const title = field?.title || name;
+  if (!field?.source_field) return title;
+  const normalize = (value) => value.toLowerCase().replaceAll("ё", "е");
+  const duplicate = catalog.dimensions.some((other) => {
+    const spec = fieldSpec(other);
+    return other !== name && normalize(spec?.title || other) === normalize(title);
+  });
+  const source = {features: "из файла признаков", loans: "из файла выдач", bki: "из БКИ"}[field.source];
+  return duplicate ? title + " (" + (source || "из выгрузки") + ")" : title;
 }
 
 function numericField(field) {
@@ -183,15 +194,14 @@ function renderGroupChoices() {
     }
     return wrap;
   };
-  $("groupChoices").replaceChildren(
-    ...catalog.dimensions.slice(0, 9).map(makeChoice),
-  );
-  const extra = catalog.dimensions.slice(9);
-  $("moreGroups").hidden = !extra.length;
-  $("extraGroupChoices").replaceChildren(...extra.map(makeChoice));
-  const selected = plan.groups.filter((g) => extra.includes(g.field)).length;
-  $("moreGroupsLabel").textContent =
-    "Ещё " + extra.length + (selected ? " · выбрано " + selected : "");
+  const dimensions = catalog.dimensions.filter((field) => {
+    const sourceField = fieldSpec(field)?.source_field;
+    const duplicateRole = sourceField && sourceField !== field
+      && catalog.dimensions.includes(sourceField)
+      && !fieldSpec(sourceField)?.source_field;
+    return !duplicateRole || plan.groups.some((group) => group.field === field);
+  });
+  $("groupChoices").replaceChildren(...dimensions.map(makeChoice));
 }
 function renderOriginationFilter() {
   const field = catalog.tables.loans.fields.origination_date.name;
@@ -381,17 +391,109 @@ function message(role, text, error = false) {
   $("messages").append(el);
   $("messages").scrollTop = $("messages").scrollHeight;
 }
+function categoryValue(field, value) {
+  const labels = catalog && fieldSpec(field)?.value_labels;
+  return labels && Object.hasOwn(labels, value) ? labels[value] : value;
+}
 function filterSummary(condition) {
-  const field = label(condition.field);
+  const decision = condition.field === decisionField();
+  const field = decision ? "Решение по заявке" : label(condition.field);
   const operator = {
     eq: "=", ne: "≠", gte: "≥", gt: ">", lte: "≤", lt: "<",
     in: "в списке", not_in: "вне списка",
     is_null: "не заполнено", not_null: "заполнено", outside_bands: "вне заданных интервалов",
   }[condition.op] || condition.op;
-  const value = Array.isArray(condition.value) ? condition.value.join(", ") : condition.value;
+  const show = (value) => decision ? catalog.decision[String(value)] || value : categoryValue(condition.field, value);
+  const value = Array.isArray(condition.value) ? condition.value.map(show).join(", ") : show(condition.value);
   return field + " " + operator + (value != null && condition.op !== "outside_bands" ? " " + value : "");
 }
+function decisionField() {
+  return catalog.tables.applications.fields.decision.name;
+}
+function renderApplicationScope() {
+  const scope = $("applicationScope");
+  if (!plan) return;
+  scope.hidden = !plan.metrics.length || !plan.metrics.every(id => catalog.metrics[id]?.family === "application");
+  const output = $("applicationRows");
+  const context = researchContext();
+  if (output.dataset.context !== context) {
+    output.hidden = true;
+    output.replaceChildren();
+    output.dataset.context = context;
+  }
+  if (scope.hidden) return;
+  const field = decisionField();
+  const filter = plan.filters.find(item => item.field === field);
+  const choices = [0, 1, 2].map(value => new Option(catalog.decision[String(value)] || String(value), String(value)));
+  const select = $("applicationDecision");
+  select.replaceChildren(new Option("Все решения", ""), ...choices);
+  if (filter?.op === "eq") select.value = String(filter.value);
+  else if (filter) {
+    select.add(new Option("Текущие условия", "keep"));
+    select.value = "keep";
+  }
+  $("groupByDecision").checked = plan.groups.some(group => group.field === field);
+}
+$("applicationView").onclick = () => {
+  if (!plan) return;
+  plan = {...plan, view: "vintage", metrics: ["application_count", "approval_rate"],
+          statistics: [], rank_metric: null, mature_only: false};
+  renderPlan();
+  calculate();
+};
+$("applicationDecision").onchange = () => {
+  const value = $("applicationDecision").value;
+  if (value === "keep") return;
+  const field = decisionField();
+  plan.filters = plan.filters.filter(item => item.field !== field);
+  if (value !== "") plan.filters.push({field, op: "eq", value: Number(value)});
+  renderPlan();
+  calculate();
+};
+$("groupByDecision").onchange = () => {
+  const checkbox = $("groupByDecision");
+  const field = decisionField();
+  if (checkbox.checked && plan.groups.length >= (controls?.max_groups || 4)) {
+    checkbox.checked = false;
+    notify("Уберите один из действующих разрезов.");
+    return;
+  }
+  plan.groups = plan.groups.filter(group => group.field !== field);
+  if (checkbox.checked) plan.groups.push({field, kind: "category"});
+  renderPlan();
+  calculate();
+};
+
+$("showApplicationSample").onclick = async () => {
+  const button = $("showApplicationSample"), output = $("applicationRows");
+  button.disabled = true;
+  output.hidden = false;
+  output.replaceChildren(node("p", "Загружаем заявки…"));
+  try {
+    await calculationFinished;
+    const context = researchContext();
+    const fields = catalog.tables.applications.fields;
+    const response = await api("/api/analysis-tools/run", {
+      method: "POST",
+      body: JSON.stringify({
+        plan: {...plan, snapshot_id: plan.snapshot_id || analysis?.snapshot_id},
+        operation: {kind: "sample", source: "applications", columns: [
+          fields.application_id.name, decisionField(), fields.application_date.name,
+          catalog.tables.loans.fields.score.name, catalog.tables.loans.fields.channel.name,
+        ]},
+      }),
+    });
+    if (context !== researchContext()) throw new Error("Отбор изменился. Откройте заявки ещё раз.");
+    renderOperator("sample", response.data, output);
+  } catch (error) {
+    output.replaceChildren(node("p", error.message));
+  } finally {
+    button.disabled = false;
+  }
+};
+
 function renderPlan() {
+  renderApplicationScope();
   document
     .querySelectorAll("[data-view]")
     .forEach((b) => b.classList.toggle("active", b.dataset.view === plan.view));
@@ -403,13 +505,18 @@ function renderPlan() {
   const signature = JSON.stringify(availableMetrics.map(([id]) => id));
   if ($("metrics").dataset.signature !== signature) {
     $("metrics").replaceChildren();
-    for (const [id, metric] of availableMetrics) {
-      const l = node("label"),
-        c = node("input");
-      c.type = "checkbox";
-      c.value = id;
-      l.append(c, node("span", metric.title));
-      $("metrics").append(l);
+    for (const group of metricGroups(availableMetrics)) {
+      const container = group.title ? node("fieldset", undefined, "metric-family") : $("metrics");
+      if (group.title) container.append(node("legend", group.title));
+      for (const [id, metric] of group.entries) {
+        const label = node("label");
+        const checkbox = node("input");
+        checkbox.type = "checkbox";
+        checkbox.value = id;
+        label.append(checkbox, node("span", metric.title));
+        container.append(label);
+      }
+      if (group.title) $("metrics").append(container);
     }
     $("metrics").dataset.signature = signature;
   }
@@ -595,7 +702,7 @@ async function newSession() {
   $("messages").replaceChildren();
   message(
     "assistant",
-    analysis ? "Открыт обзор портфеля. Можно уточнить разрез, период или метрики." : "Портфель пока не загружен. Выберите ZIP с данными или пример из справки по загрузке.",
+    analysis ? "Открыт обзор портфеля. Можно уточнить разрез, период или метрики." : "Портфель пока не загружен. Откройте «Загрузка данных» и выберите три исходных файла.",
   );
   renderPlan();
   if (analysis) renderAnalysis();
@@ -603,12 +710,17 @@ async function newSession() {
   await refreshSessions();
   localStorage.setItem("portfolio_session", session.id);
 }
+function renderResultMeta() {
+  const latest = status?.data;
+  const available = !!analysis && latest?.revision > analysis.revision && latest.snapshot_id !== analysis.snapshot_id;
+  $("refreshSnapshot").hidden = !available;
+  $("resultMeta").textContent = analysis ? "Расчёт по данным на " + analysis.coverage +
+    (available ? " · Новые данные на " + latest.coverage : "") : "";
+}
 function renderAnalysis() {
   $("analysisPanel").hidden = false;
   $("emptyState").hidden = true;
-  $("resultMeta").textContent =
-    "Расчёт по данным на " + analysis.coverage +
-    (status?.data.snapshot_id && analysis.snapshot_id !== status.data.snapshot_id ? " · Есть новая выгрузка — нажмите «Обновить анализ»" : "");
+  renderResultMeta();
   $("scope").textContent =
     (plan.view === "segments"
       ? "Сегменты · окно выдач"
@@ -621,10 +733,16 @@ function renderAnalysis() {
           .map(filterSummary)
           .join(" · ")
       : "Весь портфель");
+  const applicationPeriod = analysis.application_period;
+  if (applicationPeriod) {
+    const dates = monthLabel(applicationPeriod.from) + " — " + monthLabel(applicationPeriod.to);
+    $("scope").append(" · " + (plan.view === "segments" ? "Итог за " : "Окно заявок ") + dates);
+  }
   const metrics = analysis.columns.filter(
     (c) => !["date", "category"].includes(c.unit),
   );
   $("warnings").replaceChildren(
+    ...(applicationPeriod?.missing_months.length ? [node("p", "В отборе нет заявок за " + applicationPeriod.missing_months.map(monthLabel).join(", "))] : []),
     ...(analysis.warnings || []).map((w) => node("p",
       w === "CLEANED_POPULATION_PARTIAL"
         ? "Расчёт по очищенной базе: часть основных данных исключена или неизвестна. Улучшение риска не подтверждено."
@@ -697,13 +815,14 @@ function renderAnalysis() {
   );
   renderTable();
   renderChart();
+  refreshOpenResearch();
 }
 function segmentKey(row) {
   return JSON.stringify(plan.groups.map((group) => row[group.field] ?? null));
 }
 function segmentLabel(row) {
   return (
-    plan.groups.map((group) => fmt(row[group.field], "category")).join(" × ") ||
+    plan.groups.map((group) => fmt(categoryValue(group.field, row[group.field]), "category")).join(" × ") ||
     "Портфель"
   );
 }
@@ -784,7 +903,7 @@ function table(cols, rows, segments = null, groupPeriods = false) {
         if (periodCell && index > 0) continue;
         const cell = node(
           periodCell ? "th" : "td",
-          periodCell ? monthLabel(row.period) : fmt(row[col.id], col.unit),
+          periodCell ? monthLabel(row.period) : fmt(categoryValue(col.id, row[col.id]), col.unit),
         );
         if (periodCell) {
           cell.classList.add("period-cell");
@@ -799,12 +918,21 @@ function table(cols, rows, segments = null, groupPeriods = false) {
         if (segments && plan.groups.some((group) => group.field === col.id)) {
           cell.classList.add("segment-cell");
           cell.replaceChildren(
-            node("span", fmt(row[col.id], col.unit), "segment-badge"),
+            node("span", fmt(categoryValue(col.id, row[col.id]), col.unit), "segment-badge"),
           );
         }
         const evidence = row._evidence?.[col.id];
         if (evidence) {
           cell.title = "Расчёт по доступным наблюдениям выбранной группы";
+          if (col.id === "approval_rate" && evidence.status === "AVAILABLE") {
+            cell.title = "Одобрено " + evidence.numerator + " из " + evidence.denominator + " заявок в текущем отборе";
+          }
+          if (evidence.status === "FORECAST") {
+            cell.append(node("small", "Прогноз на " + evidence.coverage + " · " + evidence.sample + " кредитов", "forecast-detail"));
+          } else if (forecastStatus[evidence.status] && row[col.id] === null) {
+            cell.title = forecastStatus[evidence.status];
+            if (evidence.status !== "FORECAST_NOT_APPLICABLE") cell.replaceChildren(node("small", cell.title));
+          }
           if (evidence.status === "PRELIMINARY") {
             cell.classList.add("preliminary");
             cell.append(node("span", " *"));
@@ -822,8 +950,8 @@ function unitLabel(unit) {
   return {RUB: "₽", ratio: "%", count: "шт.", percentage_points: "п.п."}[unit] || "";
 }
 function metricColumnTitle(column) {
-  const unit = unitLabel(column.unit);
-  return unit ? column.title + ", " + unit : column.title;
+  const unit = unitLabel(column.unit) || column.unit;
+  return unit && !column.title.trimEnd().endsWith(" " + unit) ? column.title + ", " + unit : column.title;
 }
 function renderSegmentChart(source, ids, units, scales) {
   if (!source.rows.length) {
@@ -891,8 +1019,144 @@ function renderSegmentChart(source, ids, units, scales) {
     $("legend").append(item);
   }
 }
+const temporalSegmentPalette = [...palette, "#8e623e", "#354cb0", "#a94473", "#5c782e"];
+const chartMarkerPaths = [
+  "M -3.5 0 a 3.5 3.5 0 1 0 7 0 a 3.5 3.5 0 1 0 -7 0",
+  "M 0 -4 L 4 0 L 0 4 L -4 0 Z",
+  "M -3 -3 H 3 V 3 H -3 Z",
+  "M 0 -4 L 4 3 H -4 Z",
+  "M -4 -3 H 4 L 0 4 Z",
+  "M -4 -1 H -1 V -4 H 1 V -1 H 4 V 1 H 1 V 4 H -1 V 1 H -4 Z",
+];
+
+function chartMarker(index, color) {
+  const ns = "http://www.w3.org/2000/svg";
+  const path = chartMarkerPaths[index];
+  const marker = document.createElementNS(ns, path ? "path" : "text");
+  marker.setAttribute("fill", color);
+  if (path) marker.setAttribute("d", path);
+  else {
+    marker.textContent = String(index + 1);
+    marker.setAttribute("text-anchor", "middle");
+    marker.setAttribute("dominant-baseline", "central");
+    marker.setAttribute("font-size", "9");
+    marker.setAttribute("font-weight", "bold");
+    marker.setAttribute("stroke", "white");
+    marker.setAttribute("stroke-width", "2");
+    marker.setAttribute("paint-order", "stroke");
+  }
+  return marker;
+}
+
+function isBarMetric(id) {
+  return ["amount", "count", "bad_amount", "bad_count"].includes(catalog.metrics[id]?.op)
+    || id.endsWith(":contribution");
+}
+
+function renderChartLegend(metrics, segments, grouped) {
+  if (!metrics.some(({series}) => series.size)) return;
+
+  const legend = node("section", undefined, "chart-legend");
+  legend.setAttribute("aria-label", "Легенда графика");
+  $("legend").prepend(legend);
+  let hovered = null;
+  let focused = null;
+  let highlighted = null;
+  function updateHighlight() {
+    const active = hovered ?? focused;
+    highlighted?.classList.remove("chart-series-highlighted");
+    active?.classList.add("chart-series-highlighted");
+    $("chart").classList.toggle("chart-has-highlight", Boolean(active));
+    highlighted = active;
+  }
+  function swatch(column, key, entry, text) {
+    if (!entry) {
+      const missing = node("span", text ? text + " —" : "—", "muted");
+      missing.title = "Нет доступных значений";
+      return missing;
+    }
+    const button = node("button", undefined, "chart-legend-entry");
+    button.type = "button";
+    button.setAttribute("aria-label", metricColumnTitle(column) + " · " + segments.get(key));
+    const sample = node("span", undefined, entry.bars ? "legend-bar" : "legend-line");
+    sample.setAttribute("aria-hidden", "true");
+    sample.style.setProperty("--series-color", entry.color);
+    if (entry.markerIndex !== null) {
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("viewBox", "-7 -7 14 14");
+      icon.append(chartMarker(entry.markerIndex, entry.color));
+      sample.append(icon);
+    }
+    button.append(sample);
+    if (text) button.append(text);
+    button.addEventListener("pointerenter", () => {
+      hovered = entry.plot;
+      updateHighlight();
+    });
+    button.addEventListener("pointerleave", () => {
+      hovered = null;
+      updateHighlight();
+    });
+    button.addEventListener("focus", () => {
+      focused = entry.plot;
+      updateHighlight();
+    });
+    button.addEventListener("blur", () => {
+      focused = null;
+      updateHighlight();
+    });
+    button.addEventListener("click", () => button.focus());
+    return button;
+  }
+
+  if (metrics.length === 1 || segments.size === 1) {
+    const list = node("div", undefined, "chart-legend-list");
+    legend.append(list);
+    if (metrics.length === 1 && segments.size === 1) {
+      const {column, series} = metrics[0];
+      const [key, label] = segments.entries().next().value;
+      const title = metricColumnTitle(column) + (grouped ? " · " + label : "");
+      list.append(swatch(column, key, series.get(key), title));
+    } else if (metrics.length === 1) {
+      const {column, series} = metrics[0];
+      list.append(node("strong", metricColumnTitle(column)));
+      for (const [key, label] of segments) list.append(swatch(column, key, series.get(key), label));
+    } else {
+      const [key, label] = segments.entries().next().value;
+      list.append(node("strong", label));
+      for (const {column, series} of metrics)
+        list.append(swatch(column, key, series.get(key), metricColumnTitle(column)));
+    }
+    return;
+  }
+
+  const wrapper = node("div", undefined, "chart-legend-scroll");
+  const table = node("table", undefined, "chart-legend-table");
+  table.setAttribute("aria-label", "Метрики по сегментам");
+  const header = table.createTHead().insertRow();
+  const axis = node("th", "Метрика");
+  axis.scope = "col";
+  header.append(axis);
+  for (const label of segments.values()) {
+    const cell = node("th", label);
+    cell.scope = "col";
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const {column, series} of metrics) {
+    const row = body.insertRow();
+    const metric = node("th", metricColumnTitle(column));
+    metric.scope = "row";
+    row.append(metric);
+    for (const key of segments.keys())
+      row.insertCell().append(swatch(column, key, series.get(key)));
+  }
+  wrapper.append(table);
+  legend.append(wrapper);
+}
 function renderChart() {
   $("chart").replaceChildren();
+  $("chart").classList.remove("chart-has-highlight");
   $("legend").replaceChildren();
   const ids = chartMetrics ?? [];
   if (!ids.length) {
@@ -958,7 +1222,26 @@ function renderChart() {
     $("chartTooltip").hidden = true;
     return;
   }
-  ids.forEach((id, index) => renderMetricChart(id, index, ids, units, scales));
+  const legendSegments = new Map();
+  for (const row of source.rows) {
+    const key = segmentKey(row);
+    if (!legendSegments.has(key)) legendSegments.set(key, segmentLabel(row));
+  }
+  const segmentColors = new Map(
+    [...legendSegments.keys()].sort().map((key, index) => [key, temporalSegmentPalette[index]]),
+  );
+  const barIds = ids.filter(isBarMetric);
+  const lineIds = ids.filter(id => !isBarMetric(id));
+  const legendMetrics = [];
+  ids.forEach((id, index) => {
+    const column = source.columns.find((item) => item.id === id);
+    if (!column) return;
+    const series = renderMetricChart(column, index, ids, units, scales, source, {
+      segmentColors, barIds, lineIds,
+    });
+    legendMetrics.push({column, series: series ?? new Map()});
+  });
+  renderChartLegend(legendMetrics, legendSegments, plan.groups.length > 0);
   const combinedChart = $("chart").querySelector("svg");
   if (combinedChart) {
     combinedChart.dataset.chartUnits = JSON.stringify(units);
@@ -1006,14 +1289,9 @@ function renderChart() {
     }
   }
 }
-function renderMetricChart(id, metricIndex, ids, units, scales) {
-  const source =
-    anomalyOverlay?.plan === JSON.stringify(plan) &&
-    anomalyOverlay.report.chart_analysis
-      ? anomalyOverlay.report.chart_analysis
-      : analysis;
-  const col = source.columns.find((c) => c.id === id);
-  if (!col || !source.rows.length) {
+function renderMetricChart(col, metricIndex, ids, units, scales, source, {segmentColors, barIds, lineIds}) {
+  const {id} = col;
+  if (!source.rows.length) {
     $("chart").append(node("p", "Нет доступных значений.", "muted"));
     return;
   }
@@ -1062,13 +1340,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
       ? anomalyOverlay.report.rule.threshold
       : null;
   if (Number.isFinite(threshold)) values.push(threshold);
-  const m = catalog.metrics[id],
-    bars =
-      m?.op === "amount" ||
-      m?.op === "count" ||
-      m?.op === "bad_amount" ||
-      m?.op === "bad_count" ||
-      id.endsWith(":contribution"),
+  const bars = barIds.includes(id),
     stacked = bars && plan.groups.length > 0,
     totals = new Map(dates.map((date) => [date, { positive: 0, negative: 0 }]));
   if (stacked) {
@@ -1095,11 +1367,11 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", col.title + " по месяцам");
-  const elem = (tag, attrs, text) => {
+  const elem = (tag, attrs, text, parent = svg) => {
     const e = document.createElementNS(ns, tag);
     for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
     if (text !== undefined) e.textContent = text;
-    svg.append(e);
+    parent.append(e);
     return e;
   };
   const unitIndex = units.indexOf(col.unit);
@@ -1150,10 +1422,8 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
         );
     });
   // The core computes the historical mean and confidence bounds per segment.
-  const metricColorIndex = Math.max(0, (chartMetrics||ids).indexOf(id));
-  let bandIndex = metricColorIndex * series.size;
-  for (const points of series.values()) {
-    const color = palette[bandIndex++ % palette.length];
+  for (const [key, points] of series) {
+    const color = segmentColors.get(key);
     const bounds = overlay.filter(
       (r) =>
         dates.includes(r.date) &&
@@ -1223,18 +1493,23 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
     });
     $("legend").append(node("span", "Порог: " + fmt(threshold, col.unit)));
   }
-  const barIds = ids.filter(mid => ['amount','count','bad_amount','bad_count'].includes(catalog.metrics[mid]?.op) || mid.endsWith(':contribution'));
   const barSlot = Math.min(52, ((W - L - R) / Math.max(1, dates.length)) * 0.82) / Math.max(1, barIds.length);
   const barOffset = (barIds.indexOf(id) - (barIds.length - 1) / 2) * barSlot;
   const stackLevels = new Map();
-  let si = metricColorIndex * series.size;
-  for (const points of series.values()) {
-    const color = palette[si % palette.length];
-    const displayKey =
-      col.title + (plan.groups.length ? " · " + segmentLabel(points[0]) : "");
+  const plotted = new Map();
+  const markerIndex = bars ? null : lineIds.indexOf(id);
+  const shade = bars ? (barIds.indexOf(id) * 42) / Math.max(1, barIds.length - 1) : 0;
+  for (const [key, points] of series) {
+    const baseColor = segmentColors.get(key);
+    const color = shade ? `color-mix(in srgb, ${baseColor}, black ${shade}%)` : baseColor;
+    if (!points.some(point => Number.isFinite(point[id]))) continue;
+    const label = segmentLabel(points[0]);
+    const displayKey = col.title + (plan.groups.length ? " · " + label : "");
+    const plot = elem("g", {class: "chart-series", "aria-label": displayKey});
+    plotted.set(key, {color, bars, markerIndex, plot});
     for (let i = 0; i < points.length; i++) {
       const p = points[i];
-      if (p[id] === null) continue;
+      if (!Number.isFinite(p[id])) continue;
       const x = sx(p.period),
         y = sy(p[id]);
       if (bars) {
@@ -1263,13 +1538,13 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
           height: Math.abs(baseY - endY),
           fill: color,
           opacity: 0.85,
-        });
+        }, undefined, plot);
         const title = document.createElementNS(ns, "title");
         title.textContent =
           displayKey + " · " + p.period + " · " + fmt(p[id], col.unit);
         rect.append(title);
       } else {
-        if (i && points[i - 1][id] !== null) {
+        if (i && Number.isFinite(points[i - 1][id])) {
           const prev = points[i - 1],
             preliminary = [prev, p].some(
               (row) => row._evidence?.[id]?.status === "PRELIMINARY",
@@ -1282,7 +1557,7 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
             stroke: color,
             "stroke-width": 2.3,
             "stroke-dasharray": preliminary ? "5 4" : "none",
-          });
+          }, undefined, plot);
         }
         const breached = anomalyOverlay?.report.rows?.some(
           (r) =>
@@ -1290,28 +1565,25 @@ function renderMetricChart(id, metricIndex, ids, units, scales) {
             r.date === p.period &&
             plan.groups.every((g) => r.groups[g.field] === p[g.field]),
         );
-        const dot = elem("circle", {
-          cx: x,
-          cy: y,
-          r: breached ? 5 : 3,
-          fill: breached ? "#c03a38" : color,
-        });
+        const dot = chartMarker(markerIndex, breached ? "#c03a38" : color);
+        dot.setAttribute("transform", `translate(${x} ${y})${breached ? " scale(1.45)" : ""}`);
+        if (id === forecastId && !breached) {
+          dot.setAttribute("fill", "white");
+          dot.setAttribute("stroke", color);
+          dot.setAttribute("stroke-width", "1.8");
+        }
+        plot.append(dot);
         const title = document.createElementNS(ns, "title");
         title.textContent =
           displayKey + " · " + p.period + " · " + fmt(p[id], col.unit);
         dot.append(title);
       }
     }
-    const legend = node("span");
-    const dot = node("span", undefined, "dot");
-    dot.style.background = color;
-    legend.append(dot, document.createTextNode(displayKey + " · " + ({RUB:"₽",ratio:"%",count:"шт."}[col.unit]||col.unit)));
-    $("legend").append(legend);
-    si++;
   }
   const combined = $("chart").querySelector("svg");
   if (combined) combined.append(...svg.childNodes);
   else $("chart").append(svg);
+  return plotted;
 }
 function extra(title, data) {
   $("extraPanel").hidden = false;
@@ -1435,7 +1707,8 @@ function renderAnomalies(report, target) {
     mean: r.mean,
     upper: r.upper,
     sample: r.samples.at(-1),
-    history: r.values.map((v) => fmt(v, unit)).join(" → "),
+    history: r.values.map((v, i) => monthLabel(r.window[i]) + " · " + fmt(v, unit)).join(" → "),
+    change: r.change,
   }));
   const groupFields = [
     ...new Set(report.rows.flatMap((r) => Object.keys(r.groups))),
@@ -1450,6 +1723,10 @@ function renderAnomalies(report, target) {
     { id: "sample", title: "База на дату", unit: "count" },
     { id: "history", title: "История проверки", unit: "category" },
   ];
+  if (flat.some(row => row.change != null)) {
+    const relative = report.rule.op.startsWith("relative_");
+    columns.push({id: "change", title: "Изменение", unit: relative ? "ratio" : unit === "ratio" ? "percentage_points" : unit});
+  }
   target.append(table(columns, flat));
 }
 async function action(request, description) {
@@ -1649,6 +1926,10 @@ document.querySelectorAll("[data-view]").forEach(
       if (!savedMetrics) try {savedMetrics=JSON.parse(localStorage.getItem('portfolio_metrics:'+session.id+':'+plan.view));} catch {}
       if (Array.isArray(savedMetrics) && savedMetrics.length && savedMetrics.every(id=>catalog.metrics[id])) plan.metrics=[...savedMetrics];
       else if (plan.view !== 'segments') plan.metrics=structuredClone(catalog.presets[plan.view==='calendar'?'portfolio':'overview'].metrics);
+      if (!plan.metrics.every(id => catalog.metrics[id]?.family === "application")) {
+        plan.filters = plan.filters.filter(filter => filter.field !== decisionField());
+        plan.groups = plan.groups.filter(group => group.field !== decisionField());
+      }
       plan.rank_metric=plan.view==='segments'?(plan.metrics.includes(previousMetric)?previousMetric:plan.metrics[0]):null;
       renderPlan();
       calculate();
@@ -1816,32 +2097,12 @@ function addBand(band = null) {
   const saved = band ? [band.label, band.lower, band.upper] : ["", null, null];
   ["Название", "От (включая)", "До (не включая)"].forEach(
     (placeholder, index) => {
-      const input = node(isDate && index ? "select" : "input");
+      const input = node("input");
       input.setAttribute("aria-label", placeholder);
-      if (isDate && index) {
-        const empty = node(
-          "option",
-          index === 1 ? "Без нижней границы" : "Без верхней границы",
-        );
-        empty.value = "";
-        input.append(empty);
-        const values = [
-          ...new Set([
-            ...(controls?.fields[$("groupField").value]?.values || []),
-            ...(saved[index] ? [saved[index]] : []),
-          ]),
-        ].sort();
-        for (const date of values) {
-          const option = node("option", date.split("-").reverse().join("."));
-          option.value = date;
-          input.append(option);
-        }
-      } else {
-        input.placeholder = index ? placeholder : "Название (необязательно)";
-        if (index) {
-          input.type = "number";
-          input.step = "any";
-        }
+      input.placeholder = index ? placeholder : "Название (необязательно)";
+      if (index) {
+        input.type = isDate ? "date" : "number";
+        if (!isDate) input.step = "any";
       }
       input.value = saved[index] ?? "";
       row.append(input);
@@ -2263,10 +2524,99 @@ async function portfolioAction(request, toolResult = null) {
 function evidenceDetails(label, value) {
   const details=node('details');details.append(node('summary',label),node('pre',JSON.stringify(value,null,2)));return details;
 }
+function renderDiscoveryTable(target, data) {
+  if (!data.rows?.length) {
+    target.append(node("p", "В текущем отборе нет групп с повышенной просрочкой и достаточной базой."));
+    return;
+  }
+  const metric = catalog.metrics[data.metric];
+  const columns = [
+    {id: "segment", title: "Условия группы"},
+    {id: "metric_value", title: metric?.selection_label || metric?.title || data.metric, unit: metric?.unit || "ratio"},
+    {id: "benchmark", title: "Сопоставимая база", unit: metric?.unit || "ratio"},
+    {id: "delta", title: "Отклонение", unit: "percentage_points"},
+    {id: "confidence", title: "95% интервал разницы"},
+    {id: "sample_n", title: "Кредиты", unit: "count"},
+    {id: "effective_sample", title: "Эффективная база", unit: "count"},
+    {id: "top3_exposure_share", title: "Доля трёх крупнейших выдач", unit: "ratio"},
+    {id: "excess_bad_exposure", title: "Избыток просрочки, ₽", unit: "RUB"},
+    {id: "actions", title: "Действия"},
+  ];
+  const entries = data.rows.map((row, index) => ({
+    ...row, index, segment: row.predicate.map(filterSummary).join(" · "),
+    confidence: row.uncertainty ? [row.uncertainty.lower, row.uncertainty.upper]
+      .map(value => fmt(value, "percentage_points")).join("–") : null,
+  }));
+  const wrap = node("div", undefined, "table-scroll discovery-results");
+  let sort = {id: "excess_bad_exposure", direction: -1};
+  function draw() {
+    const ordered = [...entries].sort((a, b) => {
+      const first = a[sort.id], second = b[sort.id];
+      const delta = typeof first === "number" && typeof second === "number"
+        ? first - second : String(first ?? "").localeCompare(String(second ?? ""), "ru");
+      return sort.direction * delta;
+    });
+    const result = table(columns, ordered);
+    result.querySelectorAll("thead th").forEach((heading, index) => {
+      const column = columns[index];
+      if (column.id === "actions") return;
+      const selected = column.id === sort.id;
+      if (selected) heading.setAttribute("aria-sort", sort.direction === 1 ? "ascending" : "descending");
+      const arrow = node("span", selected ? (sort.direction === 1 ? "↑" : "↓") : "↕", "table-sort-arrow");
+      arrow.setAttribute("aria-hidden", "true");
+      const button = node("button", column.title, "table-sort");
+      button.type = "button";
+      button.append(arrow);
+      button.onclick = () => {
+        sort = {id: column.id, direction: selected ? -sort.direction : 1};
+        draw();
+        wrap.querySelectorAll("thead th")[index].querySelector("button").focus();
+      };
+      heading.replaceChildren(button);
+    });
+    result.querySelectorAll("tbody tr").forEach((tr, displayIndex) => {
+      const row = ordered[displayIndex];
+      const cell = tr.lastElementChild;
+      const actions = node("div", undefined, "discovery-actions");
+      const conditions = [row, ...(row.alternatives || [])];
+      const conditionChoice = node("select");
+      if (conditions.length > 1) {
+        conditionChoice.setAttribute("aria-label", "Равнозначные условия группы");
+        conditions.forEach((option, index) => conditionChoice.add(new Option(option.predicate.map(filterSummary).join(" · "), index)));
+        tr.firstElementChild.replaceChildren(conditionChoice);
+      }
+      if (data.analysis_id) {
+        for (const [title, action] of [["Открыть винтажи", "drill_down"], ["Сохранить сегмент", "save"]]) {
+          const button = node("button", title);
+          button.type = "button";
+          button.onclick = () => {
+            const name = action === "save" ? prompt("Имя сегмента") : "";
+            if (action === "save" && !name?.trim()) return;
+            portfolioAction({kind: "segment", action, analysis_id: data.analysis_id,
+                             row: row.index, alternative: Number(conditionChoice.value), name: name || ""}, target).catch(error => notify(error.message));
+          };
+          actions.append(button);
+        }
+        const monitor = node("button", "Черновик мониторинга");
+        monitor.type = "button";
+        monitor.onclick = () => portfolioAction({
+          kind: "monitor_rule", action: "draft", name: ("Наблюдение: " + row.segment).slice(0, 100),
+          metric: data.metric, predicate: conditions[Number(conditionChoice.value)].predicate, rule_type: "threshold",
+        }, target).catch(error => notify(error.message));
+        actions.append(monitor);
+      }
+      cell.replaceChildren(actions);
+    });
+    wrap.replaceChildren(result);
+  }
+  draw();
+  target.append(wrap);
+}
+
 function renderOperator(kind, data, toolResult = null) {
   if (!data) return;
   if (kind==='segment'&&data.analysis_id&&data.provenance?.plan?.request?.kind)kind=data.provenance.plan.request.kind;
-  const titles={sample:'Выборка кредитов',discover_segments:'Группы с повышенной просрочкой',consecutive_deterioration:'Три последовательных ухудшения',early_warning:'Ранний риск невызревших кредитов: сравнение на одинаковом MOB',partner_diagnostics:'Показатели по разрезу «Партнёр»',segment:'Сохранённый сегмент',monitor_rule:'Правило мониторинга',economic_availability:'Доступность экономики'};
+  const titles={sample:data.grain==='application'?'Выборка заявок':'Выборка кредитов',discover_segments:'Группы с повышенной просрочкой',consecutive_deterioration:'Три последовательных ухудшения',early_warning:'Факт первой просрочки на MOB1',partner_diagnostics:'Показатели по разрезу «Партнёр»',segment:'Сохранённый сегмент',monitor_rule:'Правило мониторинга',economic_availability:'Доступность экономики'};
   const title = titles[kind] || kind;
   const target = toolResult || $('extraContent');
   target.replaceChildren();
@@ -2277,11 +2627,15 @@ function renderOperator(kind, data, toolResult = null) {
     $('extraPanel').hidden = false;
     $('extraTitle').textContent = title;
   }
+  if (kind === 'discover_segments') {
+    renderDiscoveryTable(target, data);
+    return;
+  }
   if(data.as_of) target.append(node('p','Данные на '+data.as_of,'muted'));
   if(data.rows?.some(r=>r.predicate)) target.append(node('p','Условия строк дополняют выбранные фильтры. Размер базы и сравнение показаны в таблице.','muted'));
   if (data.warnings) data.warnings.forEach(w=>target.append(node('p',w.includes('FD is observed')?'FD — наблюдаемая задержка на MOB1. Незрелый NPL@4MOB не заменяется прогнозом.':w.includes('Association')?'Сегменты могут пересекаться; их вклад нельзя просто складывать. Связь не доказывает причину.':w.includes('Monotonic')?'Последовательное изменение описывает наблюдения, но само по себе не доказывает причину.':w.includes('Impact is excess')?'Вклад показывает превышение суммы просрочки, а не прогноз будущих потерь.':w,'muted')));
   if (data.forecast_status) target.append(node('p','Прогноз NPL@4MOB: '+(data.forecast_status==='unavailable'?'недоступен — валидированная модель не подключена':data.forecast_status))); 
-  if (kind==='sample') target.append(node('p','Показано '+data.returned_count+' из '+data.eligible_count+' подходящих договоров.'));
+  if (kind==='sample') target.append(node('p','Показано '+data.returned_count+' из '+data.eligible_count+(data.grain==='application'?' подходящих заявок.':' подходящих договоров.')));
   if (kind === 'monitor_rule' && data.metric) {
     const metric = catalog.metrics[data.metric]?.selection_label || data.metric;
     target.append(node('p', 'Метрика: ' + metric));
@@ -2301,22 +2655,25 @@ function renderOperator(kind, data, toolResult = null) {
   if (!rows.length && !['DRAFT','ACTIVE'].includes(data.status) && !data.id) target.append(node('p',data.status==='UNAVAILABLE'?'Недоступно: '+(data.missing_inputs||[]).join(', '):'Нет подходящих наблюдений. Проверьте период, зрелость и размер выборки.'));
   else {
     const columns = {
-      discover_segments:[['segment_label','Условия группы'],['metric_value','Риск','ratio'],['benchmark','Сопоставимая база','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['comparison_n','В сравнении','count'],['excess_bad_exposure','Избыточная плохая экспозиция','RUB']],
       consecutive_deterioration:[['segment_label','Условия группы'],['months','Месяцы'],['measurements','Четыре значения'],['transitions','Три изменения'],['samples','n по месяцам'],['trend','Ухудшение подряд']],
-      early_warning:[['cohort','Винтаж'],['segment_label','Условия группы'],['current_mob','MOB','count'],['observed','Ранняя просрочка','ratio'],['reference_value','История на том же MOB','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['mature_metric','NPL30@4MOB']],
-      partner_diagnostics:[['partner_id','Партнёр'],['applications','Заявки','count'],['approval_rate','Одобрение','ratio'],['loans','Зрелые выдачи','count'],['risk_value','Зрелый риск','ratio'],['volume_delta','Δ выдач','count'],['risk_delta','Δ риска','percentage_points'],['economy','Экономика']],
+      early_warning:[['cohort','Винтаж'],['segment_label','Условия группы'],['current_mob','MOB','count'],['observed','Факт MOB1','ratio'],['reference_value','Ориентир на MOB1','ratio'],['delta','Отклонение','percentage_points'],['sample_n','Кредитов','count'],['comparison_n','Кредитов в ориентире','count'],['mature_metric','Факт NPL30+@4']],
+      partner_diagnostics:[['partner_id','Партнёр'],['application_range','Месяцы заявок'],['risk_range','Винтажи выдач и NPL'],['mix','Вклад состава','percentage_points'],['within','Вклад внутри групп','percentage_points'],['applications','Заявки','count'],['approval_rate','Одобрение','ratio'],['loans','Зрелые выдачи','count'],['risk_value','Зрелый риск','ratio'],['volume_delta','Δ выдач','count'],['risk_delta','Δ риска','percentage_points'],['economy','Экономика']],
       segment:rows.every(row => row.expression)?[['id','Название'],['segment_label','Условия'],['version','Версия']]:null,
       economic_availability:[['metric','Метрика'],['availability','Доступность'],['dependencies','Необходимые данные']],
       monitor_rule:data.evidence?[['metric','Метрика'],['observed_value','Значение','ratio'],['sample_n','Наблюдений','count'],['availability','Состояние']]:[['name','Название'],['metric','Метрика'],['rule_type','Условие'],['availability','Статус']]
     }[kind] || Object.keys(rows[0]).filter(k=>!['predicate','points','uncertainty','value'].includes(k)).map(k=>[k,label(k)]);
-    const groupLabel=r=>{const filters=r.predicate||r.expression;return filters?.length?filters.map(f=>label(f.field)+' '+({eq:'=',ne:'≠',gte:'≥',gt:'>',lte:'≤',lt:'<',in:'в списке',not_in:'вне списка',is_null:'не заполнено',not_null:'заполнено'}[f.op]||f.op)+' '+(Array.isArray(f.value)?f.value.join(', '):f.value??'')).join(' · '):'Текущий отбор';};
-    const display=rows.map(r=>({...r, segment_label:groupLabel(r),
+    const groupLabel = row => (row.predicate || row.expression || []).map(filterSummary).join(" · ") || "Текущий отбор";
+    const display=rows.map(r=>({...r, ...(kind==="sample" && data.grain==="application" && decisionField() in r
+      ? {[decisionField()]:catalog.decision[String(r[decisionField()])] || r[decisionField()]} : {}), segment_label:groupLabel(r),
       months:r.dates?.map(d=>d.slice(0,7)).join(' → '),
       measurements:r.values?.map(v=>fmt(v,'ratio')).join(' → '),
       transitions:r.deltas?.map(v=>fmt(v,'percentage_points')).join(' / '),
       samples:r.n_by_period?.join(' / '),trend:r.is_consecutive_deterioration?'Да':'Не подтверждено',
       observed:r.early_metric?.value,reference_value:r.reference?.value,
       mature_metric:r.npl30_4mob?.status==='IMMATURE_COHORT'?'Не созрел':'—',
+      application_range:r.application_periods?.map(monthLabel).join(", "),
+      risk_range:r.periods?.map(monthLabel).join(" → "),
+      mix:r.decomposition?.mix,within:r.decomposition?.within,
       risk_value:r.risk?.value,economy:r.economic_status==='UNAVAILABLE'?'Недоступна':'—',
       availability:r.availability||r.evaluation?.status||(r.status==='UNAVAILABLE'?'Недоступно':r.active?'Активен':r.status==='DRAFT'?'Черновик':r.status),
       dependencies:r.missing_inputs?.join(', ')
@@ -2339,6 +2696,21 @@ function renderOperator(kind, data, toolResult = null) {
         const openSaved=node('button','Открыть сохранённый сегмент');
         openSaved.onclick=()=>portfolioAction({kind:'segment',action:'open_saved',name:row.id,version:row.version}, toolResult).catch(e=>notify(e.message));block.append(openSaved);
       }
+      if (kind === "partner_diagnostics" && row.decomposition?.status === "AVAILABLE") {
+        const sameVolume = row.volume_delta === 0 ? " · число выдач не изменилось" : "";
+        block.append(node("p", "Изменение NPL " + fmt(row.risk_delta, "percentage_points") + sameVolume +
+          " · состав " + fmt(row.decomposition.mix, "percentage_points") +
+          " · внутри групп " + fmt(row.decomposition.within, "percentage_points")));
+        (row.decomposition.components || []).forEach((component, componentIndex) => {
+          if (!component.predicate) return;
+          const open = node("button", "Открыть подгруппу · " + component.predicate.map(filterSummary).join(" · "));
+          open.onclick = () => portfolioAction({
+            kind: "segment", action: "drill_down", analysis_id: data.analysis_id, row: index,
+            component: componentIndex,
+          }, toolResult).catch(error => notify(error.message));
+          block.append(open);
+        });
+      }
       if (data.analysis_id&&row.predicate) {
         for (const [label,action] of [['Открыть винтажи','drill_down'],['Сохранить сегмент','save']]) {
           const b=node('button',label);b.onclick=async()=>{
@@ -2358,27 +2730,14 @@ function renderOperator(kind, data, toolResult = null) {
     const details=node('details');details.append(node('summary','Портфель на том же MOB'));
     details.append(table([{id:'date',title:'Месяц выдачи'},{id:'value',title:'Значение',unit:'ratio'},{id:'sample',title:'n',unit:'count'}],data.portfolio_points));target.append(details);
   }
-  if (data.change_attribution) {
-    const a=data.change_attribution, details=node('details');
-    details.append(node('summary','Изменение портфеля · вклад без двойного счёта'));
-    if(a.status==='AVAILABLE') {
-      details.append(node('p',a.periods.join(' → ')+' · тот же MOB '+a.comparison_mob+' · изменение '+fmt(a.total_change,'percentage_points')));
-      details.append(node('p','Строки — непересекающиеся группы принадлежности к выбранным сегментам. Разложение описывает состав и изменение внутри групп; причинность не установлена.','muted'));
-      const wrap=node('div',undefined,'table-scroll');
-      wrap.append(table([{id:'segments',title:'Группа'},{id:'n_start',title:'n в начале',unit:'count'},{id:'n_end',title:'n в конце',unit:'count'},
-                         {id:'mix',title:'Изменение состава',unit:'percentage_points'},{id:'within',title:'Внутри групп',unit:'percentage_points'},
-                         {id:'contribution',title:'Суммарный вклад',unit:'percentage_points'}],a.components.map(c=>({...c,segments:c.segments.join(', ')||'Остальные'}))));
-      details.append(wrap);
-    } else details.append(node('p','Недостаточно сопоставимых групп: '+(a.missing_inputs||[]).join(', ')));
-    details.append(evidenceDetails('Метод и сверка',a));target.append(details);
-  }
   const draft=data.monitor_draft||(data.status==='DRAFT'?data:null);
   if (draft) {
     target.append(evidenceDetails('Проверить черновик правила',draft));
     const activate=node('button','Активировать проверенное правило');activate.onclick=()=>portfolioAction({kind:'monitor_rule',action:'activate',monitor_id:draft.monitor_id}, toolResult).catch(e=>notify(e.message));target.append(activate);
   }
-  target.append(evidenceDetails('Технические детали расчёта',data.provenance||data));
-  if (data.excluded_candidates) target.append(evidenceDetails('Исключения и область поиска',{excluded:data.excluded_candidates,search_space:data.search_space,source_exclusions:data.source_exclusions,multiple_testing_policy:data.multiple_testing_policy}));
+  if (!target.closest('#tool-discovery')) {
+    target.append(evidenceDetails('Технические детали расчёта', data.provenance || data));
+  }
 }
 async function loadPortfolioAlerts() {
   const data=await api('/api/alerts');const target=$('alertCards');target.replaceChildren();
@@ -2386,6 +2745,14 @@ async function loadPortfolioAlerts() {
   for (const alert of data.alerts) {
     const card=node('div',undefined,'source');card.dataset.alertId=alert.id;
     card.append(node('strong',alert.type==='breached'?'Порог нарушен':'Восстановление'),node('p',(alert.name||'Мониторинг')+' · '+(alert.evaluation.as_of||'Дата проверки не указана')+' · '+fmt(alert.evaluation.value,'ratio')));
+    const evaluation = alert.evaluation;
+    const periods = evaluation.periods || [];
+    const change = {NEW_PERIOD: "Новый период", HISTORY_REVISED: "Пересмотр истории"}[evaluation.change_type];
+    if (periods.length) card.append(node("p", [
+      change, "Снимок " + evaluation.as_of,
+      (evaluation.period_basis === "reporting" ? "Срезы " : "Винтажи ") +
+        [...new Set([periods[0], periods.at(-1)])].map(monthLabel).join(" — "),
+    ].filter(Boolean).join(" · ")));
     const open=node('button','Открыть точный анализ');open.onclick=async()=>{
       try {renderOperator('monitor_rule',await api('/api/artifacts/'+alert.evaluation.analysis_id));}catch(e){notify(e.message);}
     };card.append(open);target.append(card);
@@ -2398,7 +2765,7 @@ function populateRiskActions() {
   const defaultMetric = 'npl30_4mob';
   const selectMetrics = (select, ids, fallback, emptyText) => {
     const previous = select.value;
-    select.replaceChildren(...ids.map(id => new Option(catalog.metrics[id].selection_label || catalog.metrics[id].title, id)));
+    setMetricOptions(select, ids.map(id => [id, catalog.metrics[id]]));
     if (!ids.length) select.add(new Option(emptyText, ''));
     const selection = ids.includes(previous) ? previous : fallback || ids[0];
     if (selection) select.value = selection;
@@ -2409,23 +2776,31 @@ function populateRiskActions() {
     $(button).disabled = $(button).dataset.running === 'true' || !$(metric).value || !status?.data.coverage;
   }
 }
+function populateFeatureCheckboxes(fieldset, items, defaults) {
+  const signature = JSON.stringify(items);
+  if (fieldset.dataset.fields === signature) return;
+  const selected = new Set(fieldset.dataset.fields
+    ? [...fieldset.querySelectorAll("input:checked")].map(input => input.value)
+    : defaults);
+  fieldset.dataset.fields = signature;
+  fieldset.querySelectorAll("label").forEach(element => element.remove());
+  for (const {value, title} of items) {
+    const option = node("label"), checkbox = node("input");
+    checkbox.type = "checkbox";
+    checkbox.value = value;
+    checkbox.checked = selected.has(value);
+    option.append(checkbox, title);
+    fieldset.append(option);
+  }
+}
 function populateContextActions() {
-  const early=$('earlyMetric'), features=$('discoveryFeatures');
-  if(!catalog||!early||!features)return;
-  const priorEarly=early.value, priorFeatures=[...features.selectedOptions].map(o=>o.value), populated=features.dataset.populated==='true';
-  early.replaceChildren();features.replaceChildren();
-  for(const [id,spec] of Object.entries(catalog.metrics)) {
-    if(spec.family==='point'&&spec.op==='ratio'&&spec.horizon>=1&&spec.horizon<=3)early.add(new Option(spec.title+' · MOB'+spec.horizon,id));
-  }
-  if([...early.options].some(o=>o.value===priorEarly))early.value=priorEarly;else if([...early.options].some(o=>o.value==='first_payment_delay'))early.value='first_payment_delay';
-  for(const field of catalog.dimensions) {
-    const entry=Object.entries(catalog.tables.loans.fields).find(([,spec])=>spec.name===field);
-    if(!entry)continue;
-    const [role,spec]=entry;
-    if(spec.present===false||!(spec.discovery_enabled??['channel','score','product','new_repeat','region','partner_id'].includes(role)))continue;
-    const option=new Option(spec.title||field,field);option.selected=populated?priorFeatures.includes(field):['channel','score'].includes(role);features.add(option);
-  }
-  features.dataset.populated='true';
+  if (!catalog) return;
+  const fields = Object.entries(catalog.tables.loans.fields)
+    .filter(([role, spec]) => catalog.dimensions.includes(spec.name) && spec.present !== false
+      && (spec.discovery_enabled ?? ["channel", "score", "product", "new_repeat",
+          "region", "partner_id", "original_term_months", "policy_version"].includes(role)))
+    .map(([role, spec]) => ({value: role, title: label(spec.name)}));
+  populateFeatureCheckboxes($("discoveryFeatures"), fields, ["channel", "score"]);
   populateRiskActions();
 }
 function metricsForView(view) {
@@ -2438,29 +2813,20 @@ function populateResearchTools() {
   const metrics = metricsForView(plan.view);
   for (const id of ["attributesMetric", "pairsMetric"]) {
     const select = $(id), previous = select.value;
-    select.replaceChildren(...metrics.map(([key, metric]) => new Option(metric.selection_label || metric.title, key)));
+    setMetricOptions(select, metrics);
     const available = new Set(metrics.map(([key]) => key));
-    select.value = available.has(previous) ? previous : plan.metrics.find(key => available.has(key)) || metrics[0]?.[0] || "";
+    const defaultMetric = id === "attributesMetric"
+      ? (plan.view === "calendar" ? "dpd30_account_rate" : "npl30_4mob_account_rate")
+      : (plan.view === "calendar" ? "dpd30_balance_rate" : "npl30_4mob");
+    select.value = available.has(previous) ? previous
+      : (available.has(defaultMetric) ? defaultMetric : plan.metrics.find(key => available.has(key))) || metrics[0]?.[0] || "";
   }
   for (const [index, id] of ["pairFirst", "pairSecond"].entries()) {
     const select = $(id), previous = select.value;
     select.replaceChildren(...fields.map(field => new Option(label(field), field)));
     select.value = fields.includes(previous) ? previous : fields[index] || "";
   }
-  const fieldset = $("attributesFields");
-  if (fieldset.dataset.fields === JSON.stringify(fields)) return;
-  const previous = new Set([...fieldset.querySelectorAll("input:checked")].map(input => input.value));
-  if (!fieldset.dataset.fields) for (const field of fields.slice(0, 2)) previous.add(field);
-  fieldset.dataset.fields = JSON.stringify(fields);
-  fieldset.querySelectorAll("label").forEach(element => element.remove());
-  for (const field of fields) {
-    const option = node("label"), checkbox = node("input");
-    checkbox.type = "checkbox";
-    checkbox.value = field;
-    checkbox.checked = previous.has(field);
-    option.append(checkbox, label(field));
-    fieldset.append(option);
-  }
+  populateFeatureCheckboxes($("attributesFields"), fields.map(field => ({value: field, title: label(field)})), fields);
 }
 function researchGroup(basePlan, field) {
   const current = basePlan.groups.find(group => group.field === field);
@@ -2471,108 +2837,269 @@ function researchGroup(basePlan, field) {
 function researchContext() {
   return JSON.stringify({session: session.id, plan, snapshot: analysis?.snapshot_id});
 }
-function researchTable(data, metricId, fields, context) {
-  const fragment = document.createDocumentFragment();
-  if (data.plan.view === "calendar" && data.rows.length) {
-    fragment.append(node("p", "Отчётный месяц: " + monthLabel(data.rows[0].period), "muted"));
-  }
-  if (!data.rows.length) {
-    fragment.append(node("p", "Нет подходящих групп в текущем отборе."));
-    return fragment;
-  }
-  const metric = data.columns.find(column => column.id === metricId);
-  const columns = [
-    ...data.columns.filter(column => fields.includes(column.id)),
-    {...metric, title: metricColumnTitle(metric)},
-    {id: "base_count", title: "Размер базы, шт.", unit: "count"},
-    {id: "action", title: "Отбор"},
-  ];
-  const statuses = {
-    PRELIMINARY: "Ещё не вызрело",
-    MISSING_OBSERVATION: "Не хватает срезов",
-    NO_OBSERVATIONS: "Нет наблюдений",
-    ZERO_DENOMINATOR: "Нулевая база для доли",
-  };
-  const rows = data.rows.map(row => ({
-    ...row,
-    base_count: row._evidence[metricId].sample,
-    metric_status: statuses[row._evidence[metricId].status] || "",
-  }));
-  if (rows.some(row => row.metric_status)) {
-    columns.splice(-1, 0, {id: "metric_status", title: "Состояние"});
-  }
-  const wrap = node("div", undefined, "table-scroll");
-  const resultTable = table(columns, rows);
-  resultTable.querySelectorAll("tbody tr").forEach((tr, index) => {
-    const button = node("button", "Применить условия");
-    button.type = "button";
-    button.onclick = async () => {
-      const result = button.closest(".tool-results");
-      await calculationFinished;
-      if (!result?.contains(button)) return;
-      if (researchContext() !== context) {
-        notify("Отбор изменился. Рассчитайте таблицу ещё раз.");
-        return;
-      }
-      const filters = [...plan.filters];
-      for (const condition of rows[index]._conditions) {
-        if (!filters.some(filter => JSON.stringify(filter) === JSON.stringify(condition))) filters.push(condition);
-      }
-      if (filters.length > 30) {
-        notify("Достигнут предел в 30 условий. Уберите лишние условия отбора.");
-        return;
-      }
-      plan.filters = filters;
-      renderPlan();
-      await calculate();
-      if (result.contains(button) && JSON.stringify(plan.filters) === JSON.stringify(filters)) {
-        result.replaceChildren(node("p", "Условия применены. Результаты обновлены в основном анализе."));
-      }
-    };
-    tr.lastElementChild.replaceChildren(button);
-  });
-  wrap.append(resultTable);
-  fragment.append(wrap);
-  if (rows.some(row => row._evidence[metricId].status === "PRELIMINARY")) {
-    fragment.append(node("p", "* Предварительное значение. Часть кредитов ещё не достигла нужного MOB.", "muted"));
-  }
-  return fragment;
+let researchTooltipOwner = null;
+
+function hideResearchTooltip() {
+  if (!researchTooltipOwner) return;
+  researchTooltipOwner.removeAttribute("aria-describedby");
+  researchTooltipOwner = null;
+  chartTooltip.hidden = true;
 }
-async function runResearchTool(form, metric, groupSets) {
-  const result = form.nextElementSibling;
-  const button = form.querySelector("button[type=submit]");
-  result.hidden = false;
-  if (!groupSets.length || groupSets.length > 4 || groupSets.some(fields => fields.some(field => !field) || new Set(fields).size !== fields.length)) {
-    result.replaceChildren(node("p", "Выберите разные признаки в пределах указанного количества."));
-    return;
+
+function bindResearchTooltip(element, lines) {
+  const show = (x, y) => {
+    hideResearchTooltip();
+    researchTooltipOwner = element;
+    element.setAttribute("aria-describedby", chartTooltip.id);
+    chartTooltip.textContent = lines.filter(Boolean).join("\n");
+    chartTooltip.hidden = false;
+    const rect = chartTooltip.getBoundingClientRect();
+    chartTooltip.style.left = Math.max(8, Math.min(x + 12, window.innerWidth - rect.width - 8)) + "px";
+    chartTooltip.style.top = Math.max(8, Math.min(y + 12, window.innerHeight - rect.height - 8)) + "px";
+  };
+  element.addEventListener("pointerenter", event => show(event.clientX, event.clientY));
+  element.addEventListener("pointermove", event => show(event.clientX, event.clientY));
+  element.addEventListener("focus", () => {
+    const rect = element.getBoundingClientRect();
+    show(rect.left, rect.bottom);
+  });
+  for (const event of ["pointerleave", "blur", "click"]) {
+    element.addEventListener(event, () => {
+      if (researchTooltipOwner === element) hideResearchTooltip();
+    });
   }
-  button.disabled = true;
-  result.replaceChildren(node("p", "Выполняется расчёт…", "muted"));
+}
+
+function researchHoverLines(data, metricId, fields, row) {
+  const metric = data.columns.find(column => column.id === metricId);
+  const evidence = row._evidence[metricId];
+  const details = row._research;
+  return [
+    ...fields.map(field => label(field) + " = " + categoryValue(field, row[field])),
+    metric.title + " · " + fmt(row[metricId], metric.unit),
+    evidence.interval && "95% интервал · " + evidence.interval.map(value => fmt(value, metric.unit)).join("–"),
+    "Наблюдений · " + fmt(evidence.sample, "count"),
+    Number.isFinite(details?.bad_count) && "С просрочкой · " + fmt(details.bad_count, "count"),
+    Number.isFinite(details?.issued) && "Сумма выдач · " + fmt(details.issued, "RUB") + " ₽",
+    fields.length === 1 && Number.isFinite(evidence.woe) && "WoE · " + evidence.woe.toFixed(2),
+    evidence.sample < 50 && "Мало данных",
+    fields.length === 2 ? "Клик добавит оба условия в отбор" : "Клик добавит условие в отбор",
+  ];
+}
+
+const researchRefreshers = new Map();
+
+function trackResearch(output, button, compute) {
+  const state = {button, compute, context: null, running: false};
+  researchRefreshers.set(output, state);
+  return refreshResearchResult(output, state);
+}
+
+function refreshOpenResearch() {
+  if (!analysis || !session) return;
+  if (!$("tool-pairs").hidden && !researchRefreshers.has($("pairRanking"))) showPairSuggestions();
+  for (const [output, state] of researchRefreshers) {
+    if (!output.closest('[role="tabpanel"]')?.hidden) refreshResearchResult(output, state);
+  }
+}
+
+async function refreshResearchResult(output, state) {
+  if (!session || !plan || state.running || state.context === researchContext()) return;
+  state.running = true;
+  if (state.button) state.button.disabled = true;
+  if (output.contains(researchTooltipOwner)) hideResearchTooltip();
+  output.hidden = false;
+  output.inert = true;
+  output.setAttribute("aria-busy", "true");
+  const loading = node("p", output.childElementCount ? "Обновляем расчёт…" : "Выполняется расчёт…", "research-loading muted");
+  output.prepend(loading);
+  let context;
   try {
     await calculationFinished;
-    const context = researchContext();
-    const basePlan = structuredClone(plan);
-    const snapshot = basePlan.snapshot_id || analysis?.snapshot_id;
-    if (!snapshot) throw new Error("Сначала рассчитайте анализ на опубликованных данных.");
-    const results = [];
-    for (const fields of groupSets) {
-      const response = await api("/api/analysis-tools/run", {
-        method: "POST",
-        body: JSON.stringify({
-          plan: {...basePlan, snapshot_id: snapshot, metrics: [metric], statistics: [],
-                 groups: fields.map(field => researchGroup(basePlan, field)), rank_metric: null},
-          operation: {kind: "group_table"},
-        }),
-      });
-      results.push(node("h3", fields.map(label).join(" × ")), researchTable(response.data, metric, fields, context));
-    }
-    if (researchContext() !== context) throw new Error("Отбор изменился. Рассчитайте таблицу ещё раз.");
-    result.replaceChildren(...results);
+    context = researchContext();
+    const base = structuredClone(plan);
+    const snapshot = base.snapshot_id || analysis?.snapshot_id;
+    if (!snapshot) throw new Error("Сначала откройте анализ на опубликованных данных.");
+    const render = await state.compute(base, snapshot, context);
+    if (researchRefreshers.get(output) === state && researchContext() === context) render();
   } catch (error) {
-    result.replaceChildren(node("p", error.message));
+    if (researchRefreshers.get(output) === state && researchContext() === context) {
+      output.replaceChildren(node("p", error.message));
+    }
   } finally {
-    button.disabled = false;
+    loading.remove();
+    if (researchRefreshers.get(output) === state) {
+      state.context = context;
+      state.running = false;
+      if (state.button) state.button.disabled = false;
+      output.inert = false;
+      output.removeAttribute("aria-busy");
+      if (researchContext() !== context && !output.closest('[role="tabpanel"]')?.hidden) {
+        refreshResearchResult(output, state);
+      }
+    }
   }
+}
+
+function researchVisual(data, metricId, fields, context) {
+  if (!data.rows.length) return null;
+  const metric = data.columns.find(column => column.id === metricId);
+  const values = data.rows.map(row => row[metricId]).filter(Number.isFinite);
+  if (!values.length) return null;
+  const maximum = Math.max(...values);
+  const minimum = Math.min(...values);
+  const reference = data.reference?.value;
+  const heat = value => {
+    if (!Number.isFinite(value) || !Number.isFinite(reference)) return "";
+    const extent = Math.max(Math.abs(maximum - reference), Math.abs(minimum - reference));
+    const strength = extent ? 65 * Math.abs(value - reference) / extent : 0;
+    const direction = catalog.metrics[metricId]?.worse_direction;
+    const color = direction === "decrease" ? (value < reference ? "#e36669" : "#679edf")
+      : direction === "increase" ? (value > reference ? "#e36669" : "#679edf") : "#679edf";
+    return `color-mix(in srgb, ${color} ${strength}%, white)`;
+  };
+  function select(row) {
+    const evidence = row._evidence[metricId];
+    const sample = evidence.sample;
+    const status = {PRELIMINARY: "Предварительно", MISSING_OBSERVATION: "Не хватает срезов",
+                    NO_OBSERVATIONS: "Нет наблюдений", ZERO_DENOMINATOR: "Нулевая база"}[evidence.status];
+    const button = node("button", fmt(row[metricId], metric.unit), "research-visual-value");
+    button.type = "button";
+    button.append(node("small", fmt(sample, "count") + " шт."));
+    if (status) button.append(node("small", status));
+    button.dataset.researchLabel = fields.map(field => row[field]).join(" × ");
+    button.setAttribute("aria-label", button.dataset.researchLabel + " · " + button.textContent);
+    bindResearchTooltip(button, researchHoverLines(data, metricId, fields, row));
+    button.onclick = () => applyResearchConditions(button, row._conditions, context);
+    if (sample >= 50 && row._evidence[metricId].status === "AVAILABLE") button.style.background = heat(row[metricId]);
+    return button;
+  }
+  const box = node("div", undefined, "research-visual");
+  if (Number.isFinite(reference)) box.append(node("p", "Текущий отбор: " + fmt(reference, metric.unit), "muted"));
+  if (fields.length === 1) {
+    const intervalEdges = data.rows.flatMap(row => row._evidence[metricId].interval || []);
+    const peak = Math.max(Math.abs(maximum), Math.abs(minimum), Math.abs(reference || 0),
+                          ...intervalEdges, Number.EPSILON);
+    for (const row of data.rows) {
+      const item = node("div", undefined, "research-attribute");
+      const bar = node("span", undefined, "research-attribute-track");
+      const fill = node("span", undefined, "research-attribute-bar");
+      fill.style.width = (Number.isFinite(row[metricId]) ? 100 * Math.abs(row[metricId]) / peak : 0) + "%";
+      fill.style.background = row[metricId] === reference ? "#c1ccd1" : heat(row[metricId]) || "#c1ccd1";
+      bar.append(fill);
+      if (Number.isFinite(reference) && Math.abs(reference) <= peak) {
+        const marker = node("span", undefined, "research-reference-mark");
+        marker.style.left = 100 * Math.abs(reference) / peak + "%";
+        marker.title = "Текущий отбор: " + fmt(reference, metric.unit);
+        bar.append(marker);
+      }
+      const interval = row._evidence[metricId].interval;
+      if (interval) {
+        const mark = node("span", undefined, "research-interval-mark");
+        mark.style.left = 100 * interval[0] / peak + "%";
+        mark.style.width = 100 * (interval[1] - interval[0]) / peak + "%";
+        mark.title = "95% интервал: " + interval.map(value => fmt(value, metric.unit)).join("–");
+        bar.append(mark);
+      }
+      bindResearchTooltip(item, researchHoverLines(data, metricId, fields, row));
+      item.append(node("span", row[fields[0]]), bar, select(row));
+      box.append(item);
+    }
+  } else {
+    const [vertical, horizontal] = fields;
+    const columns = [...new Set(data.rows.map(row => row[horizontal]))];
+    const rows = new Map();
+    for (const cell of data.rows) {
+      if (!rows.has(cell[vertical])) rows.set(cell[vertical], new Map());
+      rows.get(cell[vertical]).set(cell[horizontal], cell);
+    }
+    if (rows.size * columns.length > 1000) {
+      box.append(node("p", "Слишком много сочетаний для тепловой карты. Сузьте отбор или выберите более крупные группы."));
+      return box;
+    }
+    const matrix = node("table", undefined, "research-heatmap");
+    matrix.setAttribute("aria-label", "Тепловая карта: " + fields.map(label).join(" × "));
+    const header = matrix.createTHead().insertRow();
+    header.append(node("th", label(vertical) + " × " + label(horizontal)));
+    for (const column of columns) {
+      const cell = node("th", column);
+      cell.scope = "col";
+      header.append(cell);
+    }
+    const body = matrix.createTBody();
+    for (const [name, cells] of rows) {
+      const row = body.insertRow();
+      const heading = node("th", name);
+      heading.scope = "row";
+      row.append(heading);
+      for (const column of columns) {
+        const cell = row.insertCell();
+        cell.append(cells.has(column) ? select(cells.get(column)) : node("span", "—"));
+      }
+    }
+    box.append(matrix);
+  }
+  return box;
+}
+async function applyResearchConditions(button, conditions, context, planPatch = {}) {
+  const result = button.closest(".tool-results");
+  await calculationFinished;
+  if (!result?.contains(button)) return;
+  if (researchContext() !== context) {
+    refreshOpenResearch();
+    return;
+  }
+  const filters = [...plan.filters];
+  for (const condition of conditions) {
+    if (!filters.some(filter => JSON.stringify(filter) === JSON.stringify(condition))) filters.push(condition);
+  }
+  if (filters.length > 30) {
+    notify("Достигнут предел в 30 условий. Уберите лишние условия отбора.");
+    return;
+  }
+  plan = {...plan, ...planPatch, filters};
+  renderPlan();
+  await calculate();
+  refreshOpenResearch();
+}
+function runResearchTool(form, metric, groupSets) {
+  const result = form.dataset.result ? $(form.dataset.result) : form.nextElementSibling;
+  const button = form.querySelector("button[type=submit]");
+  result.hidden = false;
+  if (!groupSets.length || groupSets.some(fields => fields.some(field => !field) || new Set(fields).size !== fields.length)) {
+    result.replaceChildren(node("p", "Выберите хотя бы один признак. Для карты нужны два разных признака."));
+    return;
+  }
+  return trackResearch(result, button, async (basePlan, snapshot, context) => {
+    const requestPlan = {...basePlan, snapshot_id: snapshot, metrics: [metric], statistics: [], rank_metric: null};
+    const isAttributes = form.id === "attributesForm";
+    const groups = groupSets.flat().map(field => researchGroup(basePlan, field));
+    const response = await api("/api/analysis-tools/run", {
+      method: "POST",
+      body: JSON.stringify({
+        plan: isAttributes ? requestPlan : {...requestPlan, groups},
+        operation: isAttributes ? {kind: "attribute_cards", features: groups} : {kind: "group_table"},
+      }),
+    });
+    const cards = isAttributes ? response.data.cards : [{data: response.data}];
+    const results = [];
+    for (const [index, {data}] of cards.entries()) {
+      const fields = groupSets[index];
+      const heading = fields.map(label).join(" × ");
+      const section = node("section", undefined, "research-card");
+      const iv = data.information_value;
+      section.append(node("h3", Number.isFinite(iv) ? heading + " · IV " + iv.toFixed(3) : heading));
+      const visual = researchVisual(data, metric, fields, context);
+      if (visual) section.append(visual);
+      if (!visual) section.append(node("p", "В текущем отборе нет доступных значений выбранной метрики."));
+      if (data.total_groups) section.append(node("small", "Показано " + data.rows.length + " из " + data.total_groups + " групп", "muted"));
+      results.push({section, iv: iv ?? -1});
+    }
+    return () => {
+      result.classList.toggle("research-cards", groupSets.length > 1);
+      result.replaceChildren(...results.sort((a,b) => b.iv-a.iv).map(item => item.section));
+    };
+  });
 }
 $("attributesForm").onsubmit = event => {
   event.preventDefault();
@@ -2584,6 +3111,166 @@ $("pairsForm").onsubmit = event => {
   runResearchTool(event.currentTarget, $("pairsMetric").value, [[$("pairFirst").value, $("pairSecond").value]]);
 };
 
+function showPairSuggestions() {
+  const output = $("pairRanking");
+  const first = $("pairFirst"), second = $("pairSecond");
+  if (!analysis) return;
+  const openPair = ([vertical, horizontal]) => {
+    first.value = vertical;
+    second.value = horizontal;
+    $("pairsForm").requestSubmit();
+  };
+  trackResearch(output, null, async (base, snapshot) => {
+    const metric = $("pairsMetric").value;
+    const available = new Set([...first.options].map(option => option.value));
+    const priorities = ["score", "partner_id", "channel", "new_repeat", "region", "original_term_months", "policy_version"]
+      .map(role => catalog.tables.loans.fields[role]?.name);
+    const fields = [...new Set([first.value, second.value, ...priorities, ...available])]
+      .filter(field => available.has(field)).slice(0, 8);
+    if (fields.length < 2) {
+      return () => output.replaceChildren(node("p", "Для предложений нужны хотя бы два признака."));
+    }
+    if (!catalog.metrics[metric]?.worse_direction) {
+      return () => output.replaceChildren(node("p", "Предложения доступны для метрик с заданным направлением ухудшения."));
+    }
+    const response = await api("/api/analysis-tools/run", {
+      method: "POST",
+      body: JSON.stringify({
+        plan: {...base, snapshot_id: snapshot, metrics: [metric], statistics: [], rank_metric: null},
+        operation: {kind: "pair_rank", features: fields.map(field => researchGroup(base, field))},
+      }),
+    });
+    const rows = response.data.rows;
+    if (!rows.length) {
+      return () => output.replaceChildren(node("p", "Нет пар с ухудшением метрики и достаточной базой."));
+    }
+    const showAmount = rows.some(row => row.excess_amount !== null);
+    const showCount = rows.some(row => row.excess_count !== null);
+    const columns = [{id: "pair", title: "Пара"}, {id: "worst", title: "Худшая ячейка"},
+      {id: "reference", title: "Ориентир отбора", unit: catalog.metrics[metric].unit}];
+    if (showCount) columns.push({id: "numerator", title: "Факт, шт.", unit: "count"});
+    if (showAmount || showCount) columns.push(showAmount
+      ? {id: "excess_amount", title: "Сверх ориентира, ₽", unit: "RUB"}
+      : {id: "excess_count", title: "Сверх ориентира, шт.", unit: "number"});
+    const ranking = table(columns, rows.map(row => ({
+      ...row,
+      pair: row.fields.map(label).join(" × "),
+      worst: fmt(row.value, catalog.metrics[metric].unit) + " · " + fmt(row.sample, "count") + " шт.",
+    })));
+    ranking.querySelectorAll("tbody tr").forEach((row, index) => {
+      const entry = rows[index];
+      const select = node("button", row.firstElementChild.textContent, "suggested-pair-button");
+      select.type = "button";
+      select.onclick = () => openPair(entry.fields);
+      bindResearchTooltip(select, [
+        ...entry.fields.map((field, i) => label(field) + " = " + categoryValue(field, entry.worst_values[i])),
+        catalog.metrics[metric].title + " · " + fmt(entry.value, catalog.metrics[metric].unit),
+        "Наблюдений · " + fmt(entry.sample, "count"),
+      ]);
+      row.firstElementChild.replaceChildren(select);
+    });
+    return () => {
+      output.replaceChildren(node("h3", "Предложенные пары"), ranking);
+      if (!researchRefreshers.has($("pairsResult")) && !$("pairsForm").dataset.manualAxes) {
+        openPair(rows[0].fields);
+      }
+    };
+  });
+}
+$("pairsMetric").onchange = showPairSuggestions;
+for (const id of ["pairFirst", "pairSecond"]) {
+  $(id).addEventListener("change", () => { $("pairsForm").dataset.manualAxes = "true"; });
+}
+
+$("riskTreeForm").onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget, output = form.nextElementSibling;
+  const button = form.querySelector("button");
+  const depth = Number(form.elements.depth.value);
+  const minLeaf = Number(form.elements.minimum.value);
+  trackResearch(output, button, async (base, snapshot, context) => {
+    if (base.view === "calendar") throw new Error("Переключитесь на «Винтажи», чтобы выбрать период выдач.");
+    const response = await api("/api/analysis-tools/run", {
+      method: "POST",
+      body: JSON.stringify({
+        snapshot_id: snapshot, plan: base, operation: {kind: "risk_tree", depth, min_leaf: minLeaf},
+      }),
+    });
+    const tree = response.data.tree;
+    return () => {
+      if (tree) renderRiskTree(output, tree, context, response.data.snapshot_id);
+      else output.replaceChildren(node("p", response.data.reason));
+    };
+  });
+};
+function renderRiskTree(output, tree, context, snapshot) {
+  const leafPlan = {view: "segments", metrics: ["npl30_4mob_account_rate"], mature_only: true,
+                    rank_metric: null, top_n: null, contribution: false, snapshot_id: snapshot};
+  const leaves = [];
+  const graph = node("div", undefined, "risk-tree");
+  const pathText = branch => branch.conditions.map(filterSummary).join(" · ") || "Текущий отбор";
+  function visit(branch) {
+    if (!branch.children.length) leaves.push(branch);
+    const block = node("div", undefined, "risk-tree-branch");
+    const item = node("button", branch.conditions.length
+      ? filterSummary(branch.conditions.at(-1)) : "Текущий отбор", "risk-tree-node");
+    item.type = "button";
+    item.setAttribute("aria-label", pathText(branch));
+    const composition = branch.composition;
+    const categories = composition ? [
+      ...composition.values.map(value => categoryValue(composition.field, value)),
+      ...(composition.count > composition.values.length ? ["ещё " + (composition.count - composition.values.length)] : []),
+      ...(composition.has_missing ? ["не заполнено"] : []),
+    ] : [];
+    bindResearchTooltip(item, [
+      pathText(branch), categories.length ? "Состав · " + label(composition.field) + " · " + categories.join(", ") : "", "NPL30+@4 доля кол-ва % · " + fmt(branch.value, "ratio"),
+      "95% интервал · " + branch.interval.map(value => fmt(value, "ratio")).join("–"),
+      "Кредитов · " + fmt(branch.sample, "count"), "С просрочкой · " + fmt(branch.bad, "count"),
+      "Выдачи · " + fmt(branch.issued, "RUB") + " ₽ · " + fmt(tree.issued ? branch.issued / tree.issued : 0, "ratio") + " от отбора",
+    ]);
+    item.append(node("small", fmt(branch.value, "ratio") + " · " + fmt(branch.sample, "count") + " кредитов"));
+    const color = branch.value > tree.value ? "#ee8084" : "#8ebcec";
+    const strength = Math.min(72, 35 * Math.abs(branch.value - tree.value) / Math.max(tree.value, .02));
+    item.style.background = `color-mix(in srgb, ${color} ${strength}%, #f2f5f6)`;
+    if (branch.conditions.length) {
+      item.onclick = () => applyResearchConditions(item, branch.conditions, context, leafPlan);
+    } else item.setAttribute("aria-disabled", "true");
+    block.append(item);
+    if (branch.children.length) {
+      const children = node("div", undefined, "risk-tree-children");
+      for (const child of branch.children) {
+        const childBlock = visit(child);
+        childBlock.style.flexGrow = child.issued || child.sample;
+        children.append(childBlock);
+      }
+      block.append(children);
+    }
+    return block;
+  }
+  graph.append(visit(tree));
+  const columns = [
+    {id: "path", title: "Условия ветки"}, {id: "risk", title: "NPL30+ на MOB4", unit: "ratio"},
+    {id: "interval", title: "95% интервал"}, {id: "sample", title: "Кредиты", unit: "count"},
+    {id: "bad", title: "С DPD30+", unit: "count"}, {id: "issued", title: "Выдачи, ₽", unit: "RUB"},
+  ];
+  const ranked = leaves.sort((a, b) => b.value - a.value);
+  const leafTable = table(columns, ranked.map(leaf => ({
+    ...leaf, path: pathText(leaf), risk: leaf.value, interval: leaf.interval.map(v => fmt(v, "ratio")).join("–"),
+  })));
+  leafTable.querySelectorAll("tbody tr").forEach((row, index) => {
+    if (!ranked[index].conditions.length) return;
+    const action = node("button", pathText(ranked[index]));
+    action.type = "button";
+    action.onclick = () => applyResearchConditions(action, ranked[index].conditions, context, leafPlan);
+    row.firstElementChild.replaceChildren(action);
+  });
+  const scroll = node("div", undefined, "table-scroll");
+  scroll.append(leafTable);
+  output.replaceChildren(
+    node("p", "NPL30+ на MOB4 по количеству. Ширина ветки показывает сумму выдач.", "muted"), graph, scroll,
+  );
+}
+
 const toolTabs = [...document.querySelectorAll('.analysis-tool-tabs [role="tab"]')];
 function selectToolTab(active) {
   for (const tab of toolTabs) {
@@ -2592,6 +3279,9 @@ function selectToolTab(active) {
     tab.tabIndex = selected ? 0 : -1;
     $(tab.getAttribute('aria-controls')).hidden = !selected;
   }
+  hideResearchTooltip();
+  if (active.id === 'tab-pairs' && !researchRefreshers.has($('pairRanking'))) showPairSuggestions();
+  refreshOpenResearch();
 }
 toolTabs.forEach((tab, index) => {
   tab.onclick = () => selectToolTab(tab);
@@ -2632,13 +3322,161 @@ function contextAction(button, request) {
   });
 }
 
-$('runEarly').onclick=()=>{const metric=$('earlyMetric').value;if(metric)contextAction($('runEarly'),{kind:'early_warning',metric,current_mob:catalog.metrics[metric].horizon,group_scope:'current_context',min_n:Number($('earlyMin').value)});};
+const forecastStatus = {
+  FORECAST_NOT_APPLICABLE: "Прогноз доступен после первого месяца и до вызревания",
+  FORECAST_OUTSIDE_MODEL_SCOPE: "Для продукта в текущем отборе модель не проверена",
+  FORECAST_MODEL_UNAVAILABLE: "Нет модели для этого снимка",
+  FORECAST_INSUFFICIENT_DATA: "Недостаточно наблюдений для прогноза",
+  IMMATURE_COHORT: "Кредиты ещё не достигли четвёртого месяца",
+  INSUFFICIENT_SAMPLE: "Недостаточно кредитов для сигнала",
+  BREACHED: "Выше порога",
+  OK: "В пределах порога",
+  ACTUAL_IMMATURE: "Кредиты ещё не достигли четвёртого месяца",
+  ACTUAL_SCOPE_UNAVAILABLE: "На новом снимке недоступны условия сохранённого отбора",
+  ACTUAL_BASIS_CHANGED: "Состав кредитов отличается от базы прогноза",
+  ACTUAL_DEFINITION_CHANGED: "Изменилась версия фактической метрики",
+  ACTUAL_OBSERVATION_MISSING: "Не хватает наблюдений для фактического NPL",
+};
+const forecastId = "npl30_4mob_account_forecast";
+
+async function forecastAction(button, work) {
+  const output = $("tool-early").querySelector(".tool-results");
+  output.hidden = false;
+  output.replaceChildren(node("p", "Выполняется расчёт…"));
+  button.disabled = true;
+  try {
+    await calculationFinished;
+    await work(output);
+  } catch (error) {
+    output.replaceChildren(node("p", error.message));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function openForecastView(savedPlan) {
+  await calculationFinished;
+  plan = structuredClone(savedPlan);
+  chartMetrics = [...plan.metrics];
+  chartMetricsKey = "portfolio_chart:" + session.id + ":vintage";
+  renderPlan();
+  await calculate();
+  $("analysisPanel").scrollIntoView({block: "start"});
+}
+
+function renderForecastRows(output, entries, saved) {
+  if (!entries.length) {
+    output.replaceChildren(node("p", saved ? "Сохранённых прогнозов пока нет." : "Нет винтажей, для которых можно проверить прогноз."));
+    return;
+  }
+  const columns = [
+    {id: "period", title: "Винтаж", unit: "date"}, {id: "segment", title: "Сегмент"},
+    {id: "as_of", title: "Дата прогноза"},
+    {id: "forecast", title: "Прогноз NPL30+@4 по количеству", unit: "ratio"},
+    {id: "threshold", title: "Порог", unit: "ratio"},
+    {id: "delta", title: "Разница", unit: "percentage_points"},
+    {id: "sample", title: "Кредиты", unit: "count"},
+    {id: "status_label", title: "Состояние"}, {id: "action", title: "Действие"},
+  ];
+  const result = table(columns, entries.map(entry => ({
+    ...entry, segment: entry.segment || "Текущий отбор",
+    status_label: forecastStatus[entry.status] || entry.status,
+  })));
+  result.querySelectorAll("tbody tr").forEach((row, index) => {
+    const entry = entries[index];
+    const open = node("button", "Открыть винтаж");
+    open.type = "button";
+    open.onclick = () => openForecastView(entry.open_plan);
+    row.lastElementChild.replaceChildren(open);
+    if (entry.forecast === null) return;
+    const verify = node("button", "Сверить с фактом");
+    verify.type = "button";
+    verify.onclick = () => forecastAction(verify, async target => {
+      const response = await api("/api/analysis-tools/run", {
+        method: "POST",
+        body: JSON.stringify({
+          plan: {...plan, snapshot_id: null},
+          operation: {kind: "forecast_compare", analysis_id: entry.analysis_id, row: entry.index},
+        }),
+      });
+      const item = response.data.rows[0];
+      target.replaceChildren(
+        node("p", "Прогноз от " + item.forecast_as_of + " · " + fmt(item.forecast, "ratio")),
+        node("p", item.actual === null ? forecastStatus[item.status]
+          : "Факт на " + item.actual_as_of + " · " + fmt(item.actual, "ratio")
+            + " · разница " + fmt(item.difference, "percentage_points")),
+      );
+      if (item.actual !== null) {
+        const show = node("button", "Открыть факт в винтажах");
+        show.type = "button";
+        show.onclick = () => openForecastView(item.open_plan);
+        target.append(show);
+      }
+    });
+    row.lastElementChild.append(verify);
+  });
+  const scroll = node("div", undefined, "table-scroll");
+  scroll.append(result);
+  output.replaceChildren(scroll);
+}
+
+$("runEarly").onclick = () => forecastAction($("runEarly"), async output => {
+  const threshold = $("forecastThreshold"), minimum = $("earlyMin");
+  if (!threshold.value || !threshold.checkValidity() || !minimum.value || !minimum.checkValidity()) {
+    throw new Error("Введите порог от 0 до 100% и допустимое число кредитов.");
+  }
+  if (plan.view === "calendar") throw new Error("Сначала выберите период выдач во «Винтажах».");
+  const response = await api("/api/analysis-tools/run", {
+    method: "POST",
+    body: JSON.stringify({plan: {...plan, snapshot_id: plan.snapshot_id || analysis?.snapshot_id}, operation: {
+      kind: "forecast_signals", threshold: Number(threshold.value) / 100, min_n: Number(minimum.value),
+    }}),
+  });
+  const artifact = response.data;
+  renderForecastRows(output, artifact.rows.map((row, index) => ({
+    ...row, index, as_of: artifact.as_of, analysis_id: artifact.analysis_id,
+  })), false);
+});
+$("savedForecasts").onclick = () => forecastAction($("savedForecasts"), async output => {
+  renderForecastRows(output, await api("/api/forecasts"), true);
+});
+
 $('runTrend').onclick=()=>contextAction($('runTrend'),{kind:'consecutive_deterioration',metric:$('trendMetric').value,group_scope:'current_context',min_n:Number($('trendMin').value)});
-$('runDiscovery').onclick=()=>contextAction($('runDiscovery'),{kind:'discover_segments',metric:$('discoveryMetric').value,features:[...$('discoveryFeatures').selectedOptions].map(o=>o.value),score_edges:$('discoveryEdges').value.split(',').map(v=>Number(v.trim())),min_n:Number($('discoveryMin').value)});
+$("runDiscovery").onclick = () => {
+  const button = $("runDiscovery");
+  const features = [...$("discoveryFeatures").querySelectorAll("input:checked")].map(input => input.value);
+  if (!features.length || features.length > 6) {
+    const output = $("tool-discovery").querySelector(".tool-results");
+    output.hidden = false;
+    output.replaceChildren(node("p", "Выберите от одного до шести признаков."));
+    return;
+  }
+  contextAction(button, {kind: "discover_segments", metric: $("discoveryMetric").value, features});
+};
 document.querySelector('[data-operation="sample"]').onclick = event => contextAction(event.currentTarget, {kind:'sample', source:'loans'});
 loadPortfolioAlerts().catch(()=>{});
 
-$("refreshSnapshot").onclick=()=>portfolioAction({kind:"analysis",actions:[]}).catch(e=>notify(e.message));
+$("refreshSnapshot").onclick = async () => {
+  try {
+    await calculationFinished;
+    await refreshStatus();
+    catalog = await api("/api/catalog");
+    await portfolioAction({kind: "analysis", actions: []});
+    await Promise.all([refreshMonitors(), loadPortfolioAlerts()]);
+  } catch (error) {
+    notify(error.message);
+  }
+};
+window.addEventListener("focus", async () => {
+  if (!session || !status) return;
+  try {
+    const latest = await api("/api/status");
+    if (latest.data.revision >= (status.data.revision || 0)) {
+      status.data = latest.data;
+      renderResultMeta();
+    }
+  } catch { /* Keep the current snapshot label while the service is unavailable. */ }
+});
 
 $('showSavedSegments').onclick = event => contextAction(event.currentTarget, {kind:'segment', action:'list'});
 
@@ -2665,7 +3503,7 @@ async function refreshMonitors() {
     if (current) {
       card.append(node("p","Текущая проверка: "+(current.as_of||"дата не указана")+" · "+fmt(current.value,catalog.metrics[monitor.metric]?.unit)));
       if (previous && previous.snapshot_id!==current.snapshot_id && (previous.as_of!==current.as_of || previous.value!==current.value)) {
-        card.append(node("p",(previous.as_of===current.as_of?"До исправления: ":"Предыдущая проверка: ")+(previous.as_of||"дата не указана")+" · "+fmt(previous.value,catalog.metrics[monitor.metric]?.unit),"muted"));
+        card.append(node("p",(current.change_type==="HISTORY_REVISED"?"До исправления: ":"Предыдущая проверка: ")+(previous.as_of||"дата не указана")+" · "+fmt(previous.value,catalog.metrics[monitor.metric]?.unit),"muted"));
       } else card.append(node("p",previous?"Новых сопоставимых значений нет.":"Первая проверка; предыдущих данных для сравнения нет.","muted"));
     }
     card.append(open, details);area.append(card);

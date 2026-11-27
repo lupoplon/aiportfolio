@@ -123,6 +123,7 @@ class Statistic(Strict):
 
 class Plan(Strict):
     snapshot_id: str | None = None
+    forecast_model_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     view: Literal["calendar", "vintage", "segments"] = "vintage"
     metrics: list[str] = Field(default_factory=list, max_length=50)
     statistics: list[Statistic] = Field(default_factory=list, max_length=12)
@@ -315,10 +316,10 @@ class Rule(Strict):
         description="Порог в единицах метрики, доля 5% = 0.05; для ci_mean и consecutive не нужен (null)",
     )
     steps: int = Field(
-        default=3,
+        default_factory=lambda values: 1 if values.get("op", "").endswith(("_increase_gt", "_decrease_gt")) else 3,
         ge=1,
         le=12,
-        description="Число последовательных изменений для consecutive; иначе не задавай",
+        description="Число переходов: для разового изменения 1 по умолчанию, для consecutive 3",
     )
     min_sample: int = Field(
         default=20,

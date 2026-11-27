@@ -187,6 +187,7 @@ def discover(engine, plan, request):
         strata[(r[product_key], month(r[origin]), spec["horizon"])].append(r)
     result = []
     excluded = []
+    loan_id = engine.c.col("loan_id")
     independent_loans = len({r[engine.c.col("customer_id")] for r in rows}) == len(rows)
     for predicate in universe:
         candidate = [r for r in rows if matches(r, predicate)]
@@ -257,9 +258,12 @@ def discover(engine, plan, request):
         if not keep:
             excluded.append(entry | {"reason": "EFFECT_OR_MULTIPLICITY", "adjusted_p": adjusted})
             continue
+        exposures = np.concatenate([a[:, 1] for a, _ in groups])
+        square_weight = float(np.sum(exposures ** 2))
         result.append(
             entry
             | {
+                "_membership": frozenset(r[loan_id] for r in candidate),
                 "metric": mid,
                 "metric_value": value,
                 "numerator": float(n),
@@ -267,6 +271,8 @@ def discover(engine, plan, request):
                 "benchmark": float(benchmark),
                 "delta": float(delta),
                 "exposure": float(d),
+                "effective_sample": float(d ** 2 / square_weight) if square_weight else 0,
+                "top3_exposure_share": float(np.sort(exposures)[-3:].sum() / d),
                 "excess_bad_exposure": float(n - benchmark * d),
                 "impact_unit": engine.c.metrics[mid].get("currency", "RUB"),
                 "maturity_status": "MATURE",
@@ -290,10 +296,18 @@ def discover(engine, plan, request):
             canonical(r["predicate"]),
         )
     )
+    distinct = {}
+    for entry in result:
+        members = entry.pop("_membership")
+        if members in distinct:
+            distinct[members].setdefault("alternatives", []).append({
+                "predicate": entry["predicate"], "segment_ref": entry["segment_ref"],
+            })
+        else:
+            distinct[members] = entry
+    result = list(distinct.values())
     top = result[:5]
-    membership = [
-        {r[engine.c.col("loan_id")] for r in rows if matches(r, item["predicate"])} for item in top
-    ]
+    membership = list(distinct)[:5]
     union = set().union(*membership) if membership else set()
     union_rows = [r for r in rows if r[engine.c.col("loan_id")] in union]
     union_evidence = engine.measure(union_rows, spec, engine.coverage, plan)
@@ -583,9 +597,21 @@ def decompose(engine, first, last, spec, plan):
             row.get(engine.c.col("new_repeat")),
         )
 
-    return decompose_groups(
+    decomposition = decompose_groups(
         engine, first, last, spec, plan, key, "symmetric_Kitagawa_fixed_score_50_new_repeat"
     )
+    score_field, type_field = engine.c.col("score"), engine.c.col("new_repeat")
+    for component in decomposition.get("components", []):
+        score, customer_type = component["group"]
+        bounds = [{"field": score_field, "op": "is_null", "value": None}] if score is None else [
+            {"field": score_field, "op": "gte", "value": score},
+            {"field": score_field, "op": "lt", "value": score + 50},
+        ]
+        component["predicate"] = bounds + [
+            {"field": type_field, "op": "is_null" if customer_type is None else "eq",
+             "value": customer_type},
+        ]
+    return decomposition
 
 
 def partners(engine, plan, request):
@@ -634,6 +660,7 @@ def partners(engine, plan, request):
                 "applications": len(app_members),
                 "approvals": approvals,
                 "approval_rate": approvals / len(app_members) if app_members else None,
+                "application_periods": sorted({month(r[c.col("application_date", "applications")]) for r in app_members}),
                 "loans": len(members),
                 "risk": engine.measure(members, spec, engine.coverage, plan),
                 "periods": [dates[0], dates[-1]],

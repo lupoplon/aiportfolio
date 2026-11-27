@@ -82,7 +82,8 @@
           "name": "new_repeat",
           "type": "TEXT",
           "required": false,
-          "title": "Новый/повторный"
+          "title": "Новый/повторный",
+          "value_labels": {"new": "Новый", "repeat": "Повторный"}
         },
         "policy_version": {
           "name": "policy_version",
@@ -211,7 +212,8 @@
           "name": "new_repeat",
           "type": "TEXT",
           "required": false,
-          "title": "Новый/повторный"
+          "title": "Новый/повторный",
+          "value_labels": {"new": "Новый", "repeat": "Повторный"}
         },
         "policy_version": {
           "name": "policy_version",
@@ -1440,6 +1442,15 @@
         "application_count"
       ],
       "selection_label": "Количество заявок"
+    },
+    "npl30_4mob_account_forecast": {
+      "title": "NPL30+ на MOB4 — прогноз по количеству",
+      "family": "forecast",
+      "op": "account_ratio",
+      "version": "1.0",
+      "unit": "ratio",
+      "horizon": 4,
+      "worse_direction": "increase"
     },
     "npl30_2mob_account_rate": {
       "title": "NPL30+ · MOB2 · доля по количеству, %",

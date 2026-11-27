@@ -33,7 +33,7 @@ class AnalysisInput(BaseModel):
 
 class PreparationBatchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=100)
+    name: str = Field(default="", max_length=100)
 
 
 class ActionInput(BaseModel):
@@ -131,6 +131,10 @@ def create_app(service):
     def preparation_batch_status(bid: str):
         return service.preparation.batch(bid)
 
+    @app.delete("/api/preparation/batches/{bid}")
+    def preparation_delete(bid: str):
+        return service.preparation.delete(bid)
+
     @app.put("/api/preparation/batches/{bid}/sources/{kind}")
     async def preparation_source(bid: str, kind: str, request: Request, format: str = "csv", sheet: str | None = None):
         chunks, size = [], 0
@@ -169,6 +173,10 @@ def create_app(service):
     @app.post("/api/preparation/batches/{bid}/build")
     def preparation_build(bid: str):
         return service.preparation.build(bid)
+
+    @app.get("/api/preparation/builds/{build_id}/progress")
+    def preparation_progress(build_id: str):
+        return {"stage": service.publication_progress.get(build_id)}
 
     @app.get("/api/preparation/builds/{build_id}/{filename}")
     def preparation_download(build_id: str, filename: str):
@@ -281,6 +289,20 @@ def create_app(service):
     def run_analysis_tool(payload: AnalysisToolCall):
         # Preserve _sample evidence; FastAPI otherwise strips keys beginning with _sa.
         return JSONResponse(service.analysis_tools.run(payload))
+
+    @app.get("/api/forecasts")
+    def saved_forecasts():
+        with service.repo.lock:
+            views = sorted(service.repo.objects("forecast_view"), key=lambda item: item["created_at"], reverse=True)
+            rows = []
+            for item in views[:200]:
+                ref = item["value"]
+                artifact = service.archive.artifact(ref["analysis_id"])
+                index = ref["index"]
+                rows.append(artifact["rows"][index] | {
+                    "index": index, "as_of": artifact["as_of"], "analysis_id": artifact["analysis_id"],
+                })
+            return rows[:200]
 
     @app.get("/api/monitors")
     def monitors():

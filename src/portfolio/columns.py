@@ -12,6 +12,14 @@ from .config import Catalog
 from .contracts import Strict
 from .identity import digest
 
+# Fields with a known interpretation at application or origination time.
+_CUSTOMER_ANALYSIS_FIELDS = frozenset({
+    "модельный pd", "Кредитный рейтинг", "Бакеты рейтинг", "Канал", "Партнер",
+    "Регион", "тип населенного пункта", "Возраст", "бакеты возраст",
+    "Подтвержденный доход", "Бакеты подтвержденный доход", "ПДН", "Бакет ПДН",
+    "Сфера деятельности бакеты", "срок", "Наименование продукта",
+})
+
 SOURCE_KINDS = Literal["applications", "loans", "monthly", "overdue", "features", "bki"]
 
 
@@ -119,6 +127,7 @@ def profile(sources, catalog, settings):
     columns = []
     for source, (headers, rows) in sources.items():
         registered = source_roles(source, catalog)
+        customer_example = source == "applications" and _CUSTOMER_ANALYSIS_FIELDS <= set(headers)
         by_name = {spec["name"]: (role, spec) for role, spec in registered.items()}
         for field in list(dict.fromkeys([*headers, *[f for s, f in configured if s == source]])):
             present = field in headers
@@ -136,7 +145,10 @@ def profile(sources, catalog, settings):
             values = [r.get(field) for r in rows] if present else []
             defaults = {
                 "source": source, "field": field, "dtype": dtype,
-                "analytical_enabled": bool(known and role in catalog.data["dimensions"]),
+                "analytical_enabled": bool(
+                    known and role in catalog.data["dimensions"]
+                    or customer_example and present and not role and field in _CUSTOMER_ANALYSIS_FIELDS
+                ),
                 "discovery_enabled": False, "title": known[1]["title"] if known else field,
                 "unit": None,
             }

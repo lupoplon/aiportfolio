@@ -55,3 +55,17 @@ secrets or production data into documentation or tests.
 Presentation golden scenarios must not be changed merely to make failing code pass.
 Offline tests use a real deterministic fixture, not responses copied from YAML expected values.
 If the offline runner is missing, `test-presentation` **must fail**.
+
+## Agent skills
+
+### Issue tracker
+
+For publishing or reading tasks and specs, use the local Markdown tracker. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+For assigning task status, use the standard labels in `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Before exploring domain behavior, follow the single-context layout in `docs/agents/domain.md`.

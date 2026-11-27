@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from portfolio.config import Catalog
 from portfolio.contracts import Condition, Plan
+from portfolio.customer_demo import COLUMNS, DEMO_RUB_PER_BYN
 from portfolio.data import Repository
 from portfolio.service import Application
 from portfolio.synthetic import DATES, write_demo
@@ -23,6 +24,7 @@ def folders(tmp_path_factory):
 
 def test_native_snapshot_folders_have_three_parts_and_no_archives(folders):
     assert not list(folders.rglob("*.zip"))
+    common = {}
     for at in DATES:
         folder = folders / at
         assert {p.name for p in folder.glob("*.csv")} == {
@@ -33,6 +35,8 @@ def test_native_snapshot_folders_have_three_parts_and_no_archives(folders):
         with (folder / "applications.csv").open() as stream:
             reader = csv.DictReader(stream)
             assert {"decision", "loan_id", "score", "bki__score"} <= set(reader.fieldnames)
+            assert len(COLUMNS) == len(set(COLUMNS)) == 54
+            assert set(COLUMNS) <= set(reader.fieldnames)
             applications = list(reader)
         loans = [row for row in applications if row["decision"] == "2"]
         assert all(not row["loan_id"] for row in applications if row["decision"] != "2")
@@ -41,6 +45,25 @@ def test_native_snapshot_folders_have_three_parts_and_no_archives(folders):
         if at == DATES[0]:
             assert len({r["origination_date"][:7] for r in loans}) == 24
         assert all(r["origination_date"] <= at for r in loans)
+        assert len({row["Сумма выдачи SUM"] for row in loans}) >= 6
+        assert {row["Продуктовая группа"] for row in loans} == {"Потреб"}
+        assert all(not row["Номер заявки"] for row in applications if row["decision"] != "2")
+        for row in loans[::113]:
+            assert row["Дата договора"] == row["origination_date"]
+            assert row["Номер заявкиКод субпродукта"] == (
+                row["Номер заявки"] + "-" + row["Код субпродукта"]
+            )
+            assert float(row["Сумма выдачи SUM"]) == pytest.approx(
+                float(row["original_principal_amount"]) / DEMO_RUB_PER_BYN, abs=0.005
+            )
+            if row["partner_id"] == "P_SCORE":
+                assert float(row["модельный pd"]) <= 0.018
+                assert row["Кредитный рейтинг"] in {"A", "B"}
+            if row["origination_date"] > "2026-06-30":
+                assert row["Остаток на 01.07.26"] == row["Длит-ть на 01.07.26"] == ""
+            else:
+                payload = tuple(row[column] for column in COLUMNS)
+                assert common.setdefault(row["loan_id"], payload) == payload
 
 
 def test_csv_folder_uploads_publish_and_render_both_analyses(folders, tmp_path, monkeypatch):
@@ -61,6 +84,7 @@ def test_csv_folder_uploads_publish_and_render_both_analyses(folders, tmp_path, 
                 assert built.status_code == 200, built.text
                 built = built.json()
                 assert built["report"]["coverage"] == at
+                assert set(COLUMNS) <= set(built["report"]["unregistered_features"])
                 published = client.post(f"/api/preparation/builds/{built['id']}/publish")
                 assert published.status_code == 200, published.text
                 assert published.json()["coverage"] == at
@@ -125,6 +149,8 @@ def test_csv_folder_uploads_publish_and_render_both_analyses(folders, tmp_path, 
                     assert comparison["status"] == "NEW_PERIOD"
                     assert comparison["rows"][0]["before_period"] == "2026-06-01"
                     assert comparison["rows"][0]["after_period"] == at[:7] + "-01"
+                    assert comparison["rows"][0]["segment"] == "CSV updates"
+                    assert comparison["rows"][0]["before"] == pytest.approx(.06)
                     assert comparison["rows"][0]["after"] == pytest.approx(
                         [0.06, 0.12, 0.16, 0.04][index]
                     )

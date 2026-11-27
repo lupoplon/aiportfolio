@@ -149,16 +149,6 @@ SignalEvaluation ссылается на точный результат и ве
 исключение. Точная политика и маски состава — в
 [DATA_RESILIENCE](design/DATA_RESILIENCE.md).
 
-## Целевой контроль малых POS-партнёров
-
-PartnerControlPolicy(id, version, partner_field_ref, metric_ref, window,
-min_eligible_n, min_bad_count, threshold, boundary_rule, maturity_policy).
-Оценка хранит policy_ref, partner_id, snapshot, issued_n/eligible_n/bad_n,
-значение/единицы, суммы, качество/неопределённость и причину сигнала.
-Минимум независим от общего DiscoveryPlan: допустим явный min_eligible_n=10.
-Это бизнес-правило, не отмена проверок качества/зрелости и не утверждение
-статистической значимости. Определение не активирует отключение партнёра.
-
 Единый applications.csv имеет ключ application_id и максимум один nullable
 кредит. Заявочные и кредитные показатели совместимы в одном плане на общей
 оси: каждый сохраняет собственные дату события, выборку и знаменатель. Top N

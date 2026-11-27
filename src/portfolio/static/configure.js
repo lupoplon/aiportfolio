@@ -1,3 +1,5 @@
+import {applyMetricPresentation, setMetricOptions} from "./metric-presentation.js?v=npl-groups";
+
 const $ = id => document.getElementById(id);
 let registry, catalog, selected, previewId;
 const kinds = {metric:'Метрика',partition:'Разбиение',segment:'Сегмент',analytic:'Аналитика'};
@@ -5,7 +7,7 @@ async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const value = await r.json();
   if (!r.ok) throw new Error(typeof value.detail === 'string' ? value.detail : 'Проверьте поля определения и границы.');
-  return value;
+  return applyMetricPresentation(value);
 }
 function message(text) { $('notice').textContent = text; }
 function option(select, value, label) { const o = new Option(label,value); select.add(o); }
@@ -20,11 +22,10 @@ function fields(id) {
 }
 function metricSelect(id, templatesOnly=false) {
   const previous=$(id).value;
-  $(id).replaceChildren();
-  for (const [mid,m] of Object.entries(registry.templates)) {
-    if (templatesOnly && !['origination','stock','point','cumulative'].includes(m.family)) continue;
-    option($(id),mid,m.title+' · '+(m.unit==='ratio'?'доля':m.unit==='RUB'?'руб.':'шт.'));
-  }
+  const metrics = Object.entries(registry.templates).filter(([, metric]) =>
+    !templatesOnly || ['origination','stock','point','cumulative'].includes(metric.family));
+  setMetricOptions($(id), metrics, metric =>
+    metric.title + ' · ' + (metric.unit === 'ratio' ? 'доля' : metric.unit === 'RUB' ? 'руб.' : 'шт.'));
   if ([...$(id).options].some(o=>o.value===previous)) $(id).value=previous;
 }
 function editors() {

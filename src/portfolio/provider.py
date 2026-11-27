@@ -263,12 +263,62 @@ def field_mentions(fields, message):
     return found
 
 
+def exact_catalog_name(registry, text):
+    """Resolve one unambiguous catalogue name or registered alias."""
+    def normalized(value):
+        return re.sub(r"[\s_/]+", " ", value.casefold().replace("ё", "е")).strip()
+
+    query = normalized(text)
+    matches = [
+        key
+        for key, spec in registry.items()
+        if query in {
+            normalized(name)
+            for name in (key, spec.get("title", key), *spec.get("aliases", []))
+        }
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def named_group_and_metric(message, fields, metrics):
+    match = re.fullmatch(r"разбей\s+по\s+(.+?)\s+и\s+покажи\s+(.+?)[.!?]*", message.strip(), re.I)
+    if not match:
+        return None
+    field = exact_catalog_name(fields, match[1])
+    metric = exact_catalog_name(metrics, match[2])
+    if field and fields[field]["type"] == "TEXT" and metric:
+        return AnalysisRequest(kind="analysis", actions=[
+            GroupAction(type="group", mode="replace", groups=[Group(field=field)]),
+            MetricsAction(type="metrics", mode="add", ids=[metric]),
+        ])
+    return None
+
+
+def named_channel_filter(message, catalog, field_values):
+    # «Метрика по partner» selects an actual channel value. A partner field
+    # or segmentation clause continues to use the ordinary slot planner.
+    match = re.match(r"покажи\s+(.+?)\s+по\s+([\w-]+)(?=\s+за\s|[.!?]*$)", message.strip(), re.I)
+    if not match or not exact_catalog_name(catalog["metrics"], match[1]):
+        return None
+    field = catalog["tables"]["loans"]["fields"].get("channel", {}).get("name")
+    if field not in catalog["dimensions"]:
+        return None
+    values = field_values.get(field, {}).get("values", [])
+    matches = [value for value in values if isinstance(value, str) and value.casefold() == match[2].casefold()]
+    if len(matches) == 1:
+        return FilterAction(type="filter", mode="set", field=field, conditions=[
+            {"field": field, "op": "eq", "value": matches[0]},
+        ])
+    return None
+
+
 def metric_mentions(registry, message, with_spans=False):
     """Resolve registered aliases; a longer exact alias wins over a contained one."""
     hits = []
     for mid, definition in registry.items():
         for alias in definition.get("aliases", []):
-            pattern = r"(?<!\w)" + re.escape(alias).replace(r"\ ", r"\s+") + r"(?!\w)"
+            words = re.escape(alias).replace(r"\ ", r"(?:\s*,\s*|\s+)")
+            pattern = r"(?<!\w)" + words + r"(?!\w)"
             hits.extend(
                 (match.start(), match.end(), mid)
                 for match in re.finditer(pattern, message, re.IGNORECASE)
@@ -1591,6 +1641,12 @@ class GigaProvider:
                 kind=kind,
             )
         actions = []
+        channel_filter = None
+        if kind == "analysis":
+            explicit = named_group_and_metric(message, fields, catalog["metrics"])
+            if explicit is not None:
+                return explicit
+            channel_filter = named_channel_filter(message, catalog, payload.get("field_values", {}))
         if kind in {"analysis", "anomaly", "comparison"}:
             selection = ask(
                 SlotSelection,
@@ -1615,6 +1671,8 @@ class GigaProvider:
             selected = {
                 key for key, decision in selection.model_dump().items() if decision == "change"
             }
+            if channel_filter:
+                selected.add("filters")
             edit = PlanEdit(operation_summary=message[:200])
             changes = Changes(action_summary=message[:400])
             options = {}
@@ -1623,8 +1681,9 @@ class GigaProvider:
                 "segments — общий рейтинг по объединённой выборке. keep сохраняет.",
                 "metrics": "Заполни только операцию и список метрик. Покажи/оставь набор: replace; "
                 "добавь: add; убери: remove; keep: без изменений. Выбирай точные имена. "
-                "Выбери все названные варианты: доля и плохой остаток — разные метрики. "
-                "Не добавляй неназванные варианты суммы/количества/MOB.",
+                "Учитывай единицу и базу доли как часть имени. Например, «NPL30+@4, доля по количеству» "
+                "означает одну метрику: долю по количеству на MOB4. Не добавляй NPL30+@4 по сумме, "
+                "абсолютное количество или другой MOB. Несколько вариантов выбирай только если запрошен каждый.",
                 "filters": "Заполни только изменения фильтров: поле -> set с условиями либо remove. "
                 "Это отбор населения, не разрез. Остальные поля сохранятся. "
                 "Используй типы полей и доступные значения, не изобретай категории.",
@@ -1672,6 +1731,10 @@ class GigaProvider:
                     if metric_mode == "keep":
                         continue
                 elif slot == "filters":
+                    if channel_filter:
+                        edit.filters = [channel_filter]
+                        changes.filters = True
+                        continue
                     decision = ask(
                         SlotDecision,
                         "decide_filters",
@@ -1684,9 +1747,13 @@ class GigaProvider:
                     if decision.action == "keep":
                         continue
                 if slot == "groups":
-                    candidates = field_mentions(fields, message) or [
-                        g["field"] for g in before.get("groups", [])
-                    ]
+                    named_fields = field_mentions(fields, message)
+                    remove_unnamed = not named_fields and re.search(
+                        r"убер|удал|сброс|без\s+(?:разрез|групп)", message, re.I
+                    )
+                    candidates = named_fields
+                    if remove_unnamed:
+                        candidates = [g["field"] for g in before.get("groups", []) if g["field"] in fields]
                     for field in candidates:
                         choice = ask(
                             FieldOperation,
@@ -1715,7 +1782,7 @@ class GigaProvider:
                                 message=choice.clarification
                                 or "Уточните принадлежность общих границ интервалов.",
                             )
-                        if choice.operation == "keep":
+                        if choice.operation == "keep" or (remove_unnamed and choice.operation != "remove"):
                             continue
                         if choice.operation == "bands" and choice.band_boundaries != "explicit":
                             raise ProviderError(
@@ -1832,6 +1899,10 @@ class GigaProvider:
                     )
                 raise ProviderError("Неверные параметры слотов; анализ сохранён") from exc
             if kind == "analysis":
+                if not actions and selected and metric_mode == "keep":
+                    return REQUEST_TYPES["reply"](
+                        kind="reply", message="Уточните, какие настройки изменить. Текущий расчёт сохранён."
+                    )
                 return AnalysisRequest(kind="analysis", actions=actions)
 
         if kind == "monitor":

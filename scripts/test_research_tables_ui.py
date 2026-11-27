@@ -48,19 +48,20 @@ async def main():
         await tabs.get_by_role("tab", name="Атрибуты", exact=True).click()
         await page.locator("#attributesMetric").select_option("issued_amount")
         await page.get_by_role("button", name="Показать атрибуты").click()
-        await expect(page.locator("#tool-attributes table")).to_have_count(2)
-        await expect(page.locator("#tool-attributes table").first).to_contain_text("Размер базы")
+        await expect(page.locator("#tool-attributes .research-card")).to_have_count(await page.locator("#attributesFields input:checked").count())
+        await expect(page.locator("#tool-attributes table")).to_have_count(0)
+        await expect(page.locator("#tool-attributes .research-visual-value").first).to_contain_text("шт.")
         await tabs.get_by_role("tab", name="Пары", exact=True).click()
         await page.locator("#pairFirst").select_option("channel")
         await page.locator("#pairSecond").select_option("score")
         await page.locator("#pairsMetric").select_option("issued_amount")
         await page.get_by_role("button", name="Показать пары").click()
-        pair = page.locator("#tool-pairs table tbody tr").filter(has_text=long_label).first
-        await expect(pair.get_by_role("button", name="Применить условия")).to_be_visible()
+        pair = page.locator('#tool-pairs .research-heatmap tbody button[data-research-label$="' + long_label + '"]').first
+        await expect(pair).to_be_visible()
         async with page.expect_response(
             lambda res: res.url.endswith("/api/analyze") and res.request.method == "POST"
         ) as result:
-            await pair.get_by_role("button", name="Применить условия").click()
+            await pair.click()
         response = await result.value
         assert response.ok, await response.text()
         accepted = await response.json()
@@ -76,7 +77,8 @@ async def main():
         assert accepted["plan"]["period_from"] == initial["period_from"]
         assert accepted["plan"]["period_to"] == initial["period_to"]
         assert accepted["analysis"]["snapshot_id"] == snapshot
-        await expect(page.locator("#tool-pairs .tool-results")).to_contain_text("Условия применены")
+        await expect(page.locator("#tool-pairs .tool-results")).not_to_have_attribute("aria-busy", "true")
+        await expect(page.locator("#tool-pairs .research-heatmap")).to_be_visible()
 
         await page.locator("[data-view=segments]").click()
         await expect(page.locator("#table th").first).to_have_text("Сегмент")

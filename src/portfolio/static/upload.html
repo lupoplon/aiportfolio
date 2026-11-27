@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Данные портфеля</title><link rel="stylesheet" href="/static/app.css"></head>
-<body><header><a class="brand" href="/">← Портфель</a><a href="/prepare">Подготовка данных</a></header>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Данные портфеля</title><link rel="stylesheet" href="/static/app.css?v=stable-workspace-navigation"></head>
+<body><header class="workspace-header"><a class="brand" href="/">Портфель</a><nav class="workspace-nav" aria-label="Рабочая область"><a href="/">Анализ данных</a><a href="/prepare">Загрузка данных</a></nav></header>
 <main class="upload-help"><section class="panel"><h1>Какие данные нужны</h1>
 <p>Поддерживаются Excel (.xlsx), Parquet и CSV. Один файл соответствует одной части. Если в Excel несколько листов, выберите нужный. Даты — календарные даты, суммы — рубли, пустые ячейки — пропуски.</p>
 <h2>Заявки и выдачи</h2><p>Одна строка — одна заявка и максимум один кредит. Нужны идентификаторы заявки и клиента, дата заявки, решение и продукт. Для выданного кредита — его идентификатор, дата выдачи, сумма, ставка и срок. Все обычные и БКИ-признаки можно включить сюда же; они появятся в настройках колонок. Внутренний скор и скор БКИ — разные признаки.</p>

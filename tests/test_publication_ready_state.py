@@ -66,3 +66,41 @@ def test_inherited_column_version_matches_normalized_profile_and_build(app):
     assert prep.batch(bid)["column_version"] == prep.columns(bid)["version"]
     build = prep.build(bid)
     assert build["report"]["column_config_version"] == prep.batch(bid)["column_version"]
+
+
+def test_customer_fields_are_available_in_first_build(app):
+    from portfolio.columns import _CUSTOMER_ANALYSIS_FIELDS
+
+    prep = app.preparation
+    batch = prep.create("customer format")["id"]
+    sources = unified_sources()
+    fields = [*sorted(_CUSTOMER_ANALYSIS_FIELDS), "Флаг КП", "Длит-ть на 01.07.26"]
+    header, *rows = sources["applications"].decode().splitlines()
+    values = ["0.012" if field == "модельный pd" else "Example" for field in fields]
+    sources["applications"] = (
+        header + "," + ",".join(fields) + "\n"
+        + "\n".join(row + "," + ",".join(values) for row in rows) + "\n"
+    ).encode()
+    for kind, raw in sources.items():
+        prep.stage(batch, kind, raw)
+
+    profile = {c["field"]: c for c in prep.columns(batch)["columns"]
+               if c["source"] == "applications"}
+    assert profile["модельный pd"]["analytical_enabled"]
+    assert profile["Кредитный рейтинг"]["analytical_enabled"]
+    assert not profile["Флаг КП"]["analytical_enabled"]
+    assert not profile["Длит-ть на 01.07.26"]["analytical_enabled"]
+
+    build = prep.build(batch)
+    assert profile["модельный pd"]["logical_name"] in build["report"]["catalog"]["dimensions"]
+    assert profile["Флаг КП"]["logical_name"] not in build["report"]["catalog"]["dimensions"]
+    app.publish_preparation(build["id"])
+
+    field = profile["модельный pd"]
+    setting = {key: field[key] for key in (
+        "source", "field", "dtype", "title", "unit", "role",
+    )}
+    prep.configure_columns(batch, {"columns": [dict(setting, analytical_enabled=False)]})
+    assert profile["модельный pd"]["logical_name"] not in (
+        prep.build(batch)["report"]["catalog"]["dimensions"]
+    )

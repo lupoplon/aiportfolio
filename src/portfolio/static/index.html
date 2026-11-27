@@ -4,19 +4,21 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Портфель · Анализ риска</title>
-    <link rel="stylesheet" href="/static/app.css" />
+    <link rel="stylesheet" href="/static/app.css?v=scenario-results" />
   </head>
   <body>
-    <header>
+    <header class="workspace-header">
       <a class="brand" href="/"
         ><span class="brandmark">П</span>Портфель<span class="subtitle"
           >Анализ риска</span
         ></a
       >
-      <div class="header-tools"><a href="/configure">Определения</a>
-        <a href="/prepare">Подготовка данных</a>
+      <nav class="workspace-nav" aria-label="Рабочая область">
+        <a href="/prepare">Загрузка данных</a>
+      </nav>
+      <div class="header-tools">
         <span id="dataStatus" class="badge">Нет данных</span
-        ><a href="/help/upload" target="_blank" rel="noopener">Какие данные нужны</a><button id="inspectorButton" class="quiet">Память и выполнение</button>
+        ><button id="inspectorButton" class="quiet">Память и выполнение</button>
       </div>
     </header>
     <div id="notification" role="status" hidden></div>
@@ -48,6 +50,7 @@
             </button>
           </div>
         </form>
+        <nav class="chat-help" aria-label="Справка"><a href="/help/upload">Какие данные нужны</a><a href="/configure">Определения</a></nav>
       </aside>
       <main>
         <div class="page-title">
@@ -56,7 +59,10 @@
             <h1>Исследование портфеля</h1>
             <p>От общей динамики — к проблемному сегменту.</p>
           </div>
-          <span id="resultMeta" class="muted"></span>
+          <div class="snapshot-status">
+            <span id="resultMeta" class="muted"></span>
+            <button id="refreshSnapshot" type="button" hidden>Пересчитать на новых данных</button>
+          </div>
         </div>
         <section class="panel controls">
           <div class="toolbar">
@@ -107,16 +113,22 @@
               ><input id="matureOnly" type="checkbox" /> Только вызревшие</label
             >
           </div>
+          <div class="application-controls">
+            <button id="applicationView" type="button">Анализ заявок</button>
+            <div id="applicationScope" hidden>
+              <label>Решение по заявке<select id="applicationDecision"></select></label>
+              <label class="check"><input id="groupByDecision" type="checkbox"> Разбить по решению</label>
+              <small>Доля одобрений считается среди заявок в текущем отборе.</small>
+              <button id="showApplicationSample" type="button">Показать заявки</button>
+              <div id="applicationRows" class="tool-results" aria-live="polite" hidden></div>
+            </div>
+          </div>
           <div class="breakdown">
             <div class="breakdown-title">
               <span class="label">Разрезы</span
               ><button id="addGroup">Свои группы…</button>
             </div>
             <div id="groupChoices" class="group-choices"></div>
-            <details id="moreGroups" hidden>
-              <summary id="moreGroupsLabel">Ещё разрезы</summary>
-              <div id="extraGroupChoices" class="group-choices"></div>
-            </details>
           </div>
           <section class="filters" aria-labelledby="filtersTitle">
             <h3 id="filtersTitle">Фильтры <span id="filterCount"></span></h3>
@@ -187,7 +199,7 @@
         <div id="emptyState" class="panel empty">
           <div class="empty-mark">↗</div>
           <h2>Загрузите кредитный портфель</h2>
-          <p><a href="/prepare">Подготовка данных</a>: единый файл заявок, выдач и признаков; отдельно срезы и просрочки.</p>
+          <p><a href="/prepare">Загрузка данных</a>: единый файл заявок, выдач и признаков; отдельно срезы и просрочки.</p>
 
         </div>
         <section id="analysisPanel" class="panel" hidden>
@@ -215,12 +227,12 @@
         <section class="panel" id="mvpOperations" hidden>
           <div class="section-head">
             <h2>Инструменты анализа</h2>
-            <button id="refreshSnapshot">Пересчитать на новых данных</button>
           </div>
           <div class="analysis-tool-tabs" role="tablist" aria-label="Инструменты анализа">
             <button type="button" id="tab-discovery" role="tab" aria-controls="tool-discovery" aria-selected="true">Поиск групп</button>
             <button type="button" id="tab-attributes" role="tab" aria-controls="tool-attributes" aria-selected="false" tabindex="-1">Атрибуты</button>
             <button type="button" id="tab-pairs" role="tab" aria-controls="tool-pairs" aria-selected="false" tabindex="-1">Пары</button>
+            <button type="button" id="tab-tree" role="tab" aria-controls="tool-tree" aria-selected="false" tabindex="-1">Дерево</button>
             <button type="button" id="tab-contracts" role="tab" aria-controls="tool-contracts" aria-selected="false" tabindex="-1">Договоры</button>
             <button type="button" id="tab-saved" role="tab" aria-controls="tool-saved" aria-selected="false" tabindex="-1">Сохранённые сегменты</button>
             <button type="button" id="tab-trend" role="tab" aria-controls="tool-trend" aria-selected="false" tabindex="-1">Ухудшение</button>
@@ -230,33 +242,42 @@
             <p>Найдите группы с повышенной просрочкой в текущем отборе. Метрику поиска можно выбрать отдельно от метрик графика.</p>
             <div class="control-row">
               <label>Метрика поиска<select id="discoveryMetric"></select></label>
-              <label>Признаки<select id="discoveryFeatures" multiple size="4"></select></label>
-              <label>Границы скорбалла<input id="discoveryEdges" value="0, 500, 550, 700, 1000"></label>
-              <label>Минимум кредитов<input id="discoveryMin" type="number" min="200" value="200"></label>
+              <fieldset id="discoveryFeatures" class="research-feature-choices"><legend>Признаки</legend></fieldset>
             </div>
             <button id="runDiscovery" class="primary" disabled>Найти группы</button>
             <div class="tool-results" aria-live="polite" hidden></div>
           </div>
           <div id="tool-attributes" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-attributes" hidden>
-            <p>Сравните одну метрику по группам нескольких признаков. Для каждого признака будет своя таблица.</p>
+            <p>Нажмите значение на графике атрибута, чтобы уточнить текущий отбор.</p>
             <form id="attributesForm">
               <div class="control-row">
                 <label>Метрика<select id="attributesMetric" required></select></label>
-                <fieldset id="attributesFields"><legend>До четырёх признаков</legend></fieldset>
+                <fieldset id="attributesFields" class="research-feature-choices"><legend>Признаки</legend></fieldset>
               </div>
               <button class="primary" type="submit">Показать атрибуты</button>
             </form>
             <div class="tool-results" aria-live="polite" hidden></div>
           </div>
           <div id="tool-pairs" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-pairs" hidden>
-            <p>Сравните сочетания двух признаков. Нажмите «Применить условия», чтобы уточнить текущий отбор.</p>
-            <form id="pairsForm">
-              <div class="control-row">
-                <label>Метрика<select id="pairsMetric" required></select></label>
-                <label>Первый признак<select id="pairFirst" required></select></label>
-                <label>Второй признак<select id="pairSecond" required></select></label>
-              </div>
-              <button class="primary" type="submit">Показать пары</button>
+            <p>Нажмите ячейку тепловой карты, чтобы уточнить текущий отбор.</p>
+            <div class="pairs-workspace">
+              <aside class="pairs-controls">
+                <form id="pairsForm" data-result="pairsResult">
+                  <label>Метрика<select id="pairsMetric" required></select></label>
+                  <label>Строки<select id="pairFirst" required></select></label>
+                  <label>Столбцы<select id="pairSecond" required></select></label>
+                  <button class="primary" type="submit">Показать пары</button>
+                </form>
+                <div id="pairRanking" aria-live="polite" hidden></div>
+              </aside>
+              <div id="pairsResult" class="tool-results" aria-live="polite" hidden></div>
+            </div>
+          </div>
+          <div id="tool-tree" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-tree" hidden>
+            <form id="riskTreeForm" class="control-row">
+              <label>Глубина<input name="depth" type="number" min="1" max="6" value="4" required></label>
+              <label>Минимум кредитов в листе<input name="minimum" type="number" min="10" max="10000" value="50" required></label>
+              <button type="submit">Построить дерево</button>
             </form>
             <div class="tool-results" aria-live="polite" hidden></div>
           </div>
@@ -280,12 +301,13 @@
             <div class="tool-results" aria-live="polite" hidden></div>
           </div>
           <div id="tool-early" class="analysis-tool-panel" role="tabpanel" aria-labelledby="tab-early" hidden>
-            <p>Сравните раннюю просрочку невызревших кредитов с историей на том же возрасте кредита (MOB).</p>
+            <p>Проверьте, превышает ли прогноз NPL30+ на четвёртом месяце заданный порог.</p>
             <div class="control-row">
-              <label>Ранний показатель<select id="earlyMetric"></select></label>
-              <label>Минимум кредитов<input id="earlyMin" type="number" min="1" value="200"></label>
+              <label>Порог, %<input id="forecastThreshold" type="number" min="0" max="100" step="0.1" value="8"></label>
+              <label>Минимум кредитов<input id="earlyMin" type="number" min="30" value="200"></label>
             </div>
-            <button id="runEarly" class="primary">Сравнить с историей</button>
+            <button id="runEarly" class="primary">Проверить прогноз</button>
+            <button id="savedForecasts" type="button">Ранее сохранённые прогнозы</button>
             <div class="tool-results" aria-live="polite" hidden></div>
           </div>
         </section>
@@ -440,6 +462,6 @@
         ></section>
       </div>
     </dialog>
-    <script type="module" src="/static/app.js"></script>
+    <script type="module" src="/static/app.js?v=scenario-results"></script>
   </body>
 </html>

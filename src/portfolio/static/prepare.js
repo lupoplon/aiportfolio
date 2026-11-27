@@ -7,6 +7,13 @@ let columnDraft = [];
 let columnInitial = new Map();
 function el(tag, text) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text;return n;}
 async function api(url, options={}) {const r=await fetch(url,options);const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Проверьте параметры запроса');return data;}
+async function createBatch(name = '') {
+ const batch = await api('/api/preparation/batches', {
+  method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:name.trim()}),
+ });
+ selected = batch.id;
+ return batch;
+}
 async function run(fn) {
  if(busy)return;
  const previous=[...document.querySelectorAll('button,input,select')].map(n=>[n,n.disabled]);
@@ -23,23 +30,38 @@ async function refresh() {
  const data=await api('/api/preparation');
  if(!data.batches.some(b=>b.id===selected))selected=data.batches[0]?.id||null;
  $('batches').replaceChildren(...data.batches.map(b=>{const o=el('option',b.name);o.value=b.id;return o;}));
- $('batches').value=selected||'';
+ if(!selected)$('batches').append(el('option','Нет наборов'));
+ if(selected)$('batches').value=selected;
  $('batches').disabled=busy||!selected;
  $('batchName').disabled=busy;
  document.querySelector('#newBatch button').disabled=busy;
  const batch=data.batches.find(b=>b.id===selected);
+ $('deleteBatch').disabled=busy||!batch;
+ $('deleteBatch').onclick=()=>{if(!batch||!confirm('Удалить набор «'+batch.name+'» из загрузки? Опубликованные снимки, результаты и мониторинги сохранятся.'))return;run(async()=>{await api('/api/preparation/batches/'+batch.id,{method:'DELETE'});$('status').textContent='Набор удалён.';});};
+ $('publishBuild').disabled=true;
+ $('publishBuild').onclick=null;
+ $('publishHint').textContent='Сначала соберите витрину из текущих файлов и настроек.';
+ if(!batch && !$('status').textContent)$('status').textContent='Выберите первый файл. Набор создастся автоматически.';
  $('sources').replaceChildren();
  const optional=el('details');optional.style.gridColumn='1 / -1';optional.append(el('summary','Признаки отдельными файлами — необязательно'));optional.open=Boolean(batch?.sources.features||batch?.sources.bki);
  const optionalCards=el('div');optionalCards.className='prep-sources';optionalCards.style.marginTop='14px';optional.append(optionalCards);
  for(const [kind,title] of Object.entries(data.sources)){
   const card=el('div');card.className='prep-source';card.append(el('h3',title),el('p',hints[kind]));
   const current=batch?.sources[kind];card.append(el('small',current?'Загружено: '+current.rows+' строк · '+current.columns.length+' полей':'Не загружен'));
-  const input=el('input');input.type='file';input.accept='.csv,.xlsx,.parquet';input.setAttribute('aria-label','Загрузить '+title);input.disabled=busy||!selected;
+  const input=el('input');input.type='file';input.accept='.csv,.xlsx,.parquet';input.setAttribute('aria-label','Загрузить '+title);input.disabled=busy;
   const sheetChoice=el('select');sheetChoice.hidden=true;sheetChoice.setAttribute('aria-label','Лист Excel: '+title);
-  const stageFile=(file,format,sheet)=>run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind+'?'+new URLSearchParams({format,...(sheet?{sheet}:{})}),{method:'PUT',body:file});$('status').textContent=title+': файл сохранён. Соберите витрину.';});
+  const stageFile=(file,format,sheet)=>run(async()=>{
+   let bid = selected;
+   if (!bid) {
+    bid = (await createBatch($('batchName').value)).id;
+    $('batchName').value='';
+   }
+   await api('/api/preparation/batches/'+bid+'/sources/'+kind+'?'+new URLSearchParams({format,...(sheet?{sheet}:{})}),{method:'PUT',body:file});
+   $('status').textContent=title+': файл сохранён. Соберите витрину.';
+  });
   input.onchange=async()=>{const file=input.files[0];if(!file)return;const format=file.name.split('.').pop().toLowerCase();
    sheetChoice.hidden=true;
-   try{if(format==='xlsx'){const data=await api('/api/preparation/workbook-sheets',{method:'POST',body:file});if(data.sheets.length>1){sheetChoice.replaceChildren(el('option','Выберите лист'),...data.sheets.map(name=>{const option=el('option',name);option.value=name;return option;}));sheetChoice.firstChild.value='';sheetChoice.hidden=false;sheetChoice.onchange=()=>{if(sheetChoice.value)stageFile(file,format,sheetChoice.value);};$('status').textContent='Выберите лист Excel для «'+title+'».';return;}}await stageFile(file,format);}catch(e){$('status').textContent=e.message;}
+   try{if(format==='xlsx'){const data=await api('/api/preparation/workbook-sheets',{method:'POST',body:file});if(!input.isConnected)return;if(data.sheets.length>1){sheetChoice.replaceChildren(el('option','Выберите лист'),...data.sheets.map(name=>{const option=el('option',name);option.value=name;return option;}));sheetChoice.firstChild.value='';sheetChoice.hidden=false;sheetChoice.onchange=()=>{if(sheetChoice.value)stageFile(file,format,sheetChoice.value);};$('status').textContent='Выберите лист Excel для «'+title+'».';return;}}await stageFile(file,format);}catch(e){$('status').textContent=e.message;}
   };
   const remove=el('button','Убрать из набора');remove.disabled=busy||!current;remove.onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/sources/'+kind,{method:'DELETE'});$('status').textContent='Источник убран. Прежние сборки сохранены.';});
   card.append(input,sheetChoice,remove);(kind==='features'||kind==='bki'?optionalCards:$('sources')).append(card);
@@ -53,7 +75,7 @@ async function refresh() {
   const sameColumns=(report.column_config_version??null)===(batch.column_version??null);
   const current=sameSources&&sameColumns;
   const blockedReason=!sameSources?'Исходники изменены. Соберите витрину заново.':!sameColumns?'Настройки колонок изменены. Соберите витрину заново.':'';
-  n.append(el('h3','Сборка на '+report.coverage),el('p',report.counts.loans+' кредитов · '+report.counts.applications+' анкет · '+report.counts.monthly+' наблюдений'));
+  n.append(el('h3',(current?'Текущая сборка на ':'Предыдущая сборка на ')+report.coverage),el('p',report.counts.loans+' кредитов · '+report.counts.applications+' анкет · '+report.counts.monthly+' наблюдений'));
   if(report.quality?.status==='PARTIAL')n.append(el('p','Часть основных данных исключена или неизвестна. Расчёт относится к очищенной базе; снижение показателя не считается восстановлением риска.'));
   if(!current)n.append(el('p',blockedReason));
   const info=el('ul');for(const [k,v] of Object.entries(report.duplicates))if(v)info.append(el('li',titles[k]+': повторов обработано '+v));
@@ -68,13 +90,39 @@ async function refresh() {
    const labels={DUPLICATE_CONFLICT:'Конфликтующие дубли',DUPLICATE_IDENTICAL:'Одинаковые повторы',DUPLICATE_MAX_DPD:'Выбрана строка с максимальным DPD',TARGET_INVALID:'Некорректный таргет',TYPE_CONFLICT:'Некорректный тип',VALUE_INVALID:'Некорректное значение',JOIN_MISSING:'Нет связанного объекта',FUTURE_FEATURE:'Признак получен после заявки',UNKNOWN_OVERDUE:'Неизвестен таргет из журнала',OVERLAPPING_INTERVALS:'Пересекающиеся периоды',MISSING_OBSERVATION:'Отсутствует ожидаемый срез'};
    for(const item of report.issues||[]){const action={NULL:'заменено пропуском',EXCLUDE:'исключено',COLLAPSE:'повтор обработан',UNKNOWN:'таргет неизвестен'}[item.action]||item.action;details.append(el('p',(titles[item.source]||item.source)+' · строка '+(item.row??'не передана')+' · '+(item.field||'ключ')+': '+(labels[item.reason]||item.reason)+' — '+action));}if(report.issue_count>(report.issues||[]).length)details.append(el('p','Показаны первые '+report.issues.length+' записей. Уточните настройки колонок и пересоберите данные при необходимости.'));n.append(details);
   }
-  const publish=el('button','Передать в анализ и обновить мониторинги');publish.disabled=busy||!current;publish.title=busy?'Выполняется операция':blockedReason;publish.onclick=()=>run(async()=>{$('status').textContent='Публикуем данные: проверяем историю, сохраняем снимок и пересчитываем мониторинги. Можно дождаться завершения без повторного нажатия.';const result=await api('/api/preparation/builds/'+build.id+'/publish',{method:'POST'});$('status').textContent='Данные переданы в анализ. Покрытие: '+result.coverage+'.';});n.append(publish);$('builds').append(n);
+  if(current && !$('publishBuild').onclick){
+   $('publishBuild').disabled=busy;
+   $('publishHint').textContent='';
+   $('publishBuild').onclick=()=>run(async()=>{
+    const endpoint='/api/preparation/builds/'+build.id;
+    $('status').textContent='Публикуем снимок данных…';
+    let publishing=true;
+    const timer=setInterval(async()=>{
+      try {
+        const progress=await api(endpoint+'/progress');
+        if(publishing && progress.stage==='monitoring') $('status').textContent='Снимок опубликован. Обновляем мониторинги…';
+      } catch { /* The publication request reports failures. */ }
+    },750);
+    try {
+      const result=await api(endpoint+'/publish',{method:'POST'});
+      $('status').textContent=(result.already_published?'Эта сборка уже в анализе.':'Данные переданы в анализ. Мониторинги обновлены.')+' Покрытие: '+result.coverage+'.';
+    } finally { publishing=false;clearInterval(timer); }
+   });
+  }
+  $('builds').append(n);
  }
  await renderColumns(batch);
 }
-$('newBatch').onsubmit=e=>{e.preventDefault();run(async()=>{const b=await api('/api/preparation/batches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('batchName').value})});selected=b.id;$('status').textContent='Набор создан. Загрузите части.';});};
+$('newBatch').onsubmit=e=>{
+ e.preventDefault();
+ run(async()=>{
+  const batch=await createBatch($('batchName').value);
+  $('batchName').value='';
+  $('status').textContent='Набор «'+batch.name+'» создан. Загрузите файлы.';
+ });
+};
 $('batches').onchange=e=>{selected=e.target.value;refresh().catch(e=>$('status').textContent=e.message);};
-$('build').onclick=()=>run(async()=>{await api('/api/preparation/batches/'+selected+'/build',{method:'POST'});$('status').textContent='Витрина собрана. Проверьте результат перед передачей в анализ.';});
+$('build').onclick=()=>run(async()=>{$('status').textContent='Собираем витрину и проверяем данные…';await api('/api/preparation/batches/'+selected+'/build',{method:'POST'});$('status').textContent='Витрина собрана. Проверьте результат перед передачей в анализ.';});
 refresh().catch(e=>$('status').textContent=e.message);
 
 async function renderColumns(batch) {

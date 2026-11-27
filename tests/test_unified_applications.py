@@ -344,3 +344,67 @@ def test_registered_bki_feature_can_move_from_separate_file_to_inline_dataset(ap
         assert field["present"] is True
         assert field["source"] == "applications"
         assert "bki__score" in built["report"]["catalog"]["dimensions"]
+
+
+def test_application_decisions_filter_group_and_expose_rejected_rows(app):
+    with TestClient(create_app(app)) as client:
+        snapshot = publish_sources(client, unified_sources())["snapshot_id"]
+        plan = {"view": "vintage", "metrics": ["application_count", "approval_rate"], "snapshot_id": snapshot}
+        endpoint = "/api/analysis-tools/run"
+
+        grouped = client.post(endpoint, json={"plan": plan | {"groups": [{"field": "decision"}]},
+                                               "operation": {"kind": "group_table", "actions": [
+                                                   {"type": "metrics", "mode": "replace", "ids": ["application_count"]}
+                                               ]}})
+        assert grouped.status_code == 200, grouped.text
+        counts = {row["decision"]: row["application_count"] for row in grouped.json()["data"]["rows"]}
+        labels = client.get("/api/catalog").json()["decision"]
+        assert counts == {labels["0"]: 1, labels["1"]: 1, labels["2"]: 2}
+
+        rejected = plan | {"filters": [{"field": "decision", "op": "eq", "value": 0}]}
+        report = client.post(endpoint, json={"plan": rejected, "operation": {"kind": "analysis"}})
+        assert report.status_code == 200, report.text
+        first = report.json()["data"]["rows"][0]
+        assert first["application_count"] == 1
+        assert first["approval_rate"] == 0
+        assert first["_evidence"]["approval_rate"]["denominator"] == 1
+
+        sample = client.post(endpoint, json={"plan": rejected, "operation": {
+            "kind": "sample", "source": "applications",
+            "columns": ["application_id", "application_date", "decision"],
+        }})
+        assert sample.status_code == 200, sample.text
+        assert sample.json()["data"]["rows"] == [
+            {"application_id": "A3", "application_date": "2026-01-01", "decision": 0},
+        ]
+        mixed = client.post(endpoint, json={"plan": rejected | {"metrics": ["issued_loan_count"]},
+                                             "operation": {"kind": "analysis"}})
+        assert mixed.status_code == 400
+
+
+def test_unnamed_batches_and_delete_keep_published_snapshot(app):
+    with TestClient(create_app(app)) as client:
+        ids = []
+        for _ in range(2):
+            batch = client.post("/api/preparation/batches", json={}).json()
+            assert batch["name"] == "Новый набор"
+            ids.append(batch["id"])
+            prefix = "/api/preparation/batches/" + batch["id"]
+            for kind, content in unified_sources().items():
+                assert client.put(prefix + "/sources/" + kind, content=content).status_code == 200
+            built = client.post(prefix + "/build")
+            assert built.status_code == 200, built.text
+            build = built.json()
+        assert build["report"]["coverage"] == "2026-01-31"
+        before = client.get("/api/preparation").json()["batches"]
+        assert len({item["name"] for item in before}) == 2
+        assert all(item["name"].startswith("Снимок на 31.01.2026") for item in before)
+        published = client.post("/api/preparation/builds/" + build["id"] + "/publish")
+        assert published.status_code == 200, published.text
+        assert client.delete("/api/preparation/batches/" + ids[1]).status_code == 200
+        assert client.get("/api/preparation").json()["batches"][0]["id"] == ids[0]
+        assert client.get("/api/status").json()["data"]["snapshot_id"] == published.json()["snapshot_id"]
+        assert client.delete("/api/preparation/batches/" + ids[0]).status_code == 200
+        rejected = client.post("/api/preparation/builds/" + build["id"] + "/publish")
+        assert rejected.status_code == 400
+        assert client.get("/api/status").json()["data"]["snapshot_id"] == published.json()["snapshot_id"]

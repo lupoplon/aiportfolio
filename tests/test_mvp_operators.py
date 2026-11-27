@@ -136,6 +136,9 @@ def test_monitor_durable_deduplicated_and_recovery(tmp_path):
     app.upload(credit_bundle("S1"))
     snapshot = app.archive.latest()
     assert len(app.monitoring.alerts()) == 1
+    triggered = app.monitoring.alerts()[0]["evaluation"]
+    assert triggered["change_type"] == "HISTORY_REVISED"
+    assert triggered["periods"] == [f"2026-{n:02d}-01" for n in range(1, 5)]
     app.monitoring.evaluate(snapshot)
     assert len(app.monitoring.alerts()) == 1
     app.checkpoint_conn.close()
@@ -377,3 +380,51 @@ def test_model_cannot_activate_unreviewed_monitor(mvp):
         mvp, sid, {"kind": "monitor_rule", "action": "activate", "monitor_id": draft["monitor_id"]}
     )
     assert activated["data"]["status"] == "ACTIVE"
+
+def test_equivalent_discovery_conditions_keep_each_save_target(mvp):
+    from fastapi.testclient import TestClient
+    from portfolio.web import create_app
+
+    with TestClient(create_app(mvp)) as client:
+        sid = client.post("/api/sessions").json()["id"]
+        def action(request):
+            response = client.post("/api/actions", json={"session_id": sid, "request": request})
+            assert response.status_code == 200, response.text
+            return response.json()["data"]
+
+        data = action({"kind": "discover_segments", "features": ["channel", "score", "new_repeat"]})
+        first = data["rows"][0]
+        assert first["sample_n"] == 1600
+        assert first["alternatives"]
+        alternative = first["alternatives"][0]
+        assert alternative["predicate"] != first["predicate"]
+        saved = action({"kind": "segment", "action": "save", "analysis_id": data["analysis_id"],
+                        "name": "Альтернативное условие", "alternative": 1})
+        assert saved["expression"] == alternative["predicate"]
+        assert data["overlap"]["union_sample_n"] <= sum(row["sample_n"] for row in data["rows"][:5])
+
+def test_partner_mix_component_opens_exact_subgroup(mvp):
+    from fastapi.testclient import TestClient
+    from portfolio.web import create_app
+
+    with TestClient(create_app(mvp)) as client:
+        sid = client.post("/api/sessions").json()["id"]
+        def ask(request):
+            value = client.post("/api/actions", json={"session_id": sid, "request": request}).json()
+            assert value["kind"] != "error", value
+            return value
+
+        data = ask({"kind": "partner_diagnostics"})["data"]
+        index, partner = next(
+            (i, row) for i, row in enumerate(data["rows"]) if row["partner_id"] == "P1"
+        )
+        component = next(i for i, row in enumerate(partner["decomposition"]["components"])
+                         if row["group"] == [500, "new"])
+        opened = ask({"kind": "segment", "action": "drill_down", "analysis_id": data["analysis_id"],
+                      "row": index, "component": component})
+        assert opened["kind"] == "analysis"
+        assert {(f["field"], f["op"], f["value"]) for f in opened["plan"]["filters"]} == {
+            ("partner_id", "eq", "P1"), ("new_repeat", "eq", "new"),
+            ("score", "gte", 500), ("score", "lt", 550),
+        }
+        assert opened["analysis"]["snapshot_id"] == data["snapshot_id"]

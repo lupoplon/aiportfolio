@@ -211,6 +211,7 @@ def test_chat_ui_parity_and_filter_only_followup(counts_app):
     [
         "NPL30@2 доля в штуках",
         "Покажи долю NPL30@2 по количеству",
+        "NPL30+@2, доля по количеству",
         "NPL30@2 по количеству",
         "Доля договоров NPL30@2",
     ],

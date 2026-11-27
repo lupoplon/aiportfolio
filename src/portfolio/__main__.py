@@ -24,9 +24,9 @@ def main():
     from .web import create_app
 
     catalog = Catalog(os.getenv("PORTFOLIO_CATALOG") or None)
-    service = Application(
-        Repository(os.getenv("PORTFOLIO_DB", "runtime/portfolio.sqlite"), catalog)
-    )
+    database = Path(os.getenv("PORTFOLIO_DB", "runtime/portfolio.sqlite"))
+    os.environ.setdefault("PORTFOLIO_FORECAST_MODEL", str(database.parent / "forecast-models"))
+    service = Application(Repository(database, catalog))
     uvicorn.run(
         create_app(service), host="127.0.0.1", port=int(os.getenv("PORTFOLIO_PORT", "5000"))
     )

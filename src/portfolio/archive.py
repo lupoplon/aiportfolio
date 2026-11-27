@@ -99,7 +99,7 @@ class Archive:
         return value
 
     def engine(self, sid=None):
-        return Engine(FrozenRepository(self.snapshot(sid)))
+        return Engine(FrozenRepository(self.snapshot(sid)), immutable=True)
 
     def persist(self, plan, sid, result):
         def strings(value):

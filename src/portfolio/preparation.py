@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import calendar
 import csv
 import hashlib
@@ -458,8 +459,8 @@ class Preparation:
     def create(self, name):
         import uuid
 
-        if not name.strip() or len(name) > 100:
-            raise ValueError("Нужно имя набора, до 100 символов")
+        if len(name.strip()) > 100:
+            raise ValueError("Название набора должно быть до 100 символов")
         with self.repo.lock:
             bid = uuid.uuid4().hex
             self.repo.db.execute("INSERT INTO prep_batches VALUES(?,?)", (bid, name.strip()))
@@ -497,14 +498,38 @@ class Preparation:
                 )
             ]
             version, _ = self._column_configuration(bid)
-            return dict(row) | {"sources": sources, "builds": builds, "column_version": version}
+            name = row["name"]
+            if not name:
+                refs = {kind: source["id"] for kind, source in sources.items()}
+                current = next((build for build in builds
+                                if build["sources"] == refs
+                                and build["report"].get("column_config_version") == version),
+                               builds[0] if builds else None)
+                coverage = current["report"]["coverage"] if current else None
+                name = "Снимок на " + ".".join(coverage.split("-")[::-1]) if coverage else "Новый набор"
+            return dict(row) | {"name": name, "auto_named": not row["name"], "sources": sources,
+                                "builds": builds, "column_version": version}
 
     def batches(self):
         with self.repo.lock:
-            return [
+            batches = [
                 self.batch(r[0])
                 for r in self.repo.db.execute("SELECT id FROM prep_batches ORDER BY rowid DESC")
             ]
+            names = Counter(batch["name"] for batch in batches)
+            for batch in batches:
+                if batch["auto_named"] and names[batch["name"]] > 1:
+                    batch["name"] += " · " + batch["id"][:6]
+            return batches
+
+    def delete(self, bid):
+        with self.repo.lock, self.repo.db:
+            self.batch(bid)
+            self.repo.db.execute("DELETE FROM prep_slots WHERE batch_id=?", (bid,))
+            self.repo.db.execute("DELETE FROM prep_column_slots WHERE batch_id=?", (bid,))
+            self.repo.db.execute("DELETE FROM prep_batch_builds WHERE batch_id=?", (bid,))
+            self.repo.db.execute("DELETE FROM prep_batches WHERE id=?", (bid,))
+        return {"deleted": bid}
 
     def stage(self, bid, kind, content, *, format="csv", sheet=None):
         from .source_formats import normalize
@@ -616,9 +641,13 @@ class Preparation:
             base_catalog = self.repo.catalog
             configured = self.columns(bid)
             input_catalog = source_catalog(base_catalog) if "loans" not in sources else base_catalog
+            extra_dimensions = any(
+                item["analytical_enabled"] and item["role"] is None
+                for item in configured["columns"]
+            )
             catalog = (
                 catalog_for_columns(input_catalog, configured["columns"])
-                if configured["version"] or base_catalog.data.get("column_settings")
+                if configured["version"] or base_catalog.data.get("column_settings") or extra_dimensions
                 else input_catalog
             )
             build_id = digest(
@@ -689,6 +718,12 @@ class Preparation:
             return value["report"].get("quality", {"status": "COMPLETE"}) | {
                 "build_id": build_id, "source_refs": value["sources"],
             }
+
+    def require_attached_build(self, build_id):
+        with self.repo.lock:
+            if self.repo.db.execute("SELECT 1 FROM prep_batch_builds WHERE build_id=? LIMIT 1",
+                                    (build_id,)).fetchone() is None:
+                raise ValueError("Сборка больше не относится к наборам загрузки")
 
     def publication_catalog(self, build_id):
         with self.repo.lock:

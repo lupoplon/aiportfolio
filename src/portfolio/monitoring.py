@@ -5,6 +5,7 @@ import uuid
 
 from .archive import canonical, digest
 from .contracts import Condition, Plan
+from .data import month
 from .operators import metric_ref, population
 
 
@@ -155,6 +156,7 @@ class Monitoring:
                 status = "INSUFFICIENT_DATA"
                 reason = "METRIC_VERSION_MISMATCH"
                 e = {"value": None, "sample": 0, "status": reason}
+                periods = []
                 if (
                     spec
                     and spec["version"] == monitor["metric_version"]
@@ -163,6 +165,9 @@ class Monitoring:
                     try:
                         rows, excluded = population(engine, plan, spec)
                         e = engine.measure(rows, spec, engine.coverage, plan)
+                        if rows:
+                            origin = engine.c.col("origination_date")
+                            periods = sorted({month(row[origin]) for row in rows})
                         quality_ok = snapshot["metadata"].get("quality", {}).get("status") != "PARTIAL"
                         reason = "INSUFFICIENT_SAMPLE_OR_MATURITY" if quality_ok else "DATA_QUALITY_CHANGED"
                         # Missing observations must not disappear and leave a misleading mature value.
@@ -188,6 +193,7 @@ class Monitoring:
                                         min_delta=monitor["min_delta"],
                                     ),
                                 )
+                                periods = sorted({date for row in result["rows"] for date in row["dates"]})
                                 breached = any(
                                     r["is_consecutive_deterioration"] for r in result["rows"]
                                 )
@@ -203,6 +209,21 @@ class Monitoring:
                         reason = "ANALYSIS_INPUT_UNAVAILABLE"
                         e = {"value": None, "sample": 0, "status": "UNAVAILABLE",
                              "missing_input": str(exc)}
+                previous = self.repo.db.execute(
+                    """SELECT value FROM monitor_evaluations WHERE monitor_id=?
+                       AND json_extract(value, '$.status') IN ('OK','BREACHED')
+                       AND json_array_length(value, '$.periods') > 0
+                       ORDER BY rowid DESC LIMIT 1""",
+                    (mid,),
+                ).fetchone()
+                baseline = json.loads(previous[0]) if previous else {}
+                previous_periods = baseline.get("periods", [])
+                change = "UNDETERMINED"
+                if status != "INSUFFICIENT_DATA" and periods and previous_periods:
+                    if periods[-1] > previous_periods[-1]:
+                        change = "NEW_PERIOD"
+                    elif periods == previous_periods and (e["value"], e["sample"]) != (baseline["value"], baseline["n"]):
+                        change = "HISTORY_REVISED"
                 artifact = self.archive.persist(
                     {"monitor_spec": monitor, "snapshot_id": sid},
                     sid,
@@ -219,6 +240,9 @@ class Monitoring:
                     "reason": reason,
                     "analysis_id": artifact["analysis_id"],
                     "metric_version": monitor["metric_version"],
+                    "periods": periods,
+                    "period_basis": "vintage",
+                    "change_type": change,
                 }
                 with self.repo.db:
                     self.repo.db.execute("BEGIN IMMEDIATE")

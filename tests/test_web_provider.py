@@ -1374,3 +1374,58 @@ def test_route_receives_bounded_catalog_and_retrieved_context(cloud):
     assert context["matched_fields"]["product"]["title"] == "Продукт"
     assert context["knowledge"][0]["source"] == "test-fixture"
     assert "Авто" not in content
+
+
+def test_partner_approval_and_new_repeat_followup_apply_named_changes(app, cloud, monkeypatch):
+    """Replay the slot decisions that previously discarded the channel and the follow-up."""
+    monkeypatch.setattr(app, "provider", cloud.provider)
+    seen = []
+
+    def propose_slot(payload, schema, stage, **kwargs):
+        seen.append(stage)
+        first_turn = "approval rate" in payload["message"]
+        responses = {
+            "route": {"operation": "analysis"},
+            "select_slots": slot_decisions(
+                *("metrics", "filters", "groups", "window") if first_turn else ("metrics", "groups")
+            ),
+            "slot_metric_operation": {"metric_operation": "replace" if first_turn else "keep"},
+            "slot_metrics": {
+                "metric_operation": "replace", "metric_names": ["Доля одобренных заявок"]
+            },
+            "decide_filters": {"action": "keep"},
+            "slot_window": {
+                "window": {"type": "window", "period_from": "2026-04-01", "period_to": "2026-06-30"}
+            },
+        }
+        response = responses.get(stage, {"operation": "keep"})
+        if "operation_summary" in schema.model_fields:
+            response = {"operation_summary": "", **response}
+        return schema.model_validate(response)
+
+    monkeypatch.setattr(cloud.provider, "_call", propose_slot)
+    with TestClient(create_app(app)) as client:
+        session = client.post("/api/sessions").json()
+        sid = session["id"]
+        starting = session["plan"] | {"groups": [{"field": "region"}]}
+        client.post("/api/analyze", json={"session_id": sid, "plan": starting}).raise_for_status()
+        first = client.post("/api/chat", json={
+            "session_id": sid, "message": "Покажи approval rate по partner за второй квартал 2026."
+        }).json()
+        assert first["kind"] == "analysis", first
+        assert first["plan"]["filters"] == [{"field": "channel", "op": "eq", "value": "partner"}]
+        assert [g["field"] for g in first["plan"]["groups"]] == ["region"]
+        assert not any(stage.startswith("group_action_") for stage in seen)
+
+        manual = first["plan"] | {"metrics": ["issued_amount", "npl30_2mob", "approval_rate"]}
+        edited = client.post("/api/analyze", json={"session_id": sid, "plan": manual}).json()
+        follow = client.post("/api/chat", json={
+            "session_id": sid, "message": "Разбей по new/repeat и покажи количество заявок"
+        }).json()
+        assert follow["kind"] == "analysis", follow
+        assert follow["plan"]["metrics"] == [*manual["metrics"], "application_count"]
+        assert [g["field"] for g in follow["plan"]["groups"]] == ["new_repeat"]
+        assert follow["plan"]["filters"] == first["plan"]["filters"]
+        assert follow["plan"]["period_from"] == first["plan"]["period_from"]
+        assert follow["plan"]["period_to"] == first["plan"]["period_to"]
+        assert follow["analysis"]["snapshot_id"] == edited["analysis"]["snapshot_id"]

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Дерево сегментов · прототип</title>
+<style>
+body { margin:0; font:16px/1.5 system-ui,sans-serif; color:#213b35; background:#f4f7f6; }
+button,select { font:inherit; color:inherit; padding:5px 9px; border:1px solid #b9d1c7; border-radius:6px; background:white; }
+button:not(:disabled) { cursor:pointer; }
+.muted { color:#526a63; }
+main { display:block; max-width:1100px; margin:auto; padding:24px; }
+section { background:white; border:1px solid #d9e5df; border-radius:12px; margin:18px 0; padding:18px; }
+nav { display:flex; gap:8px; flex-wrap:wrap; }
+.node { display:block; text-align:left; margin:6px 0; white-space:normal; }
+ul { border-left:1px solid #b9d1c7; padding-left:18px; list-style:none; }
+button[aria-pressed=true] { background:#e2f1eb; border-color:#147363; }
+table { width:100%; border-collapse:collapse; }
+th,td { padding:8px; text-align:left; border-bottom:1px solid #e0e8e3; }
+.wrap { overflow:auto; }
+.dot { display:inline-block; width:12px; height:12px; margin-right:6px; border-radius:50%; }
+</style>
+<main>
+<h1>Дерево сегментов</h1>
+<p>Прототип на условных данных. Что происходит, когда выбираешь ветку дерева и переходишь к метрикам этого сегмента?</p>
+<nav aria-label="Примеры">
+<button id="walkLeaf">Пример: выбрать лист</button>
+<button id="walkSmall">Пример: слишком маленькая группа</button>
+<button id="reset">Сбросить</button>
+</nav>
+<section>
+<label>Максимальная глубина <select id="depth"><option>1</option><option selected>2</option></select></label>
+<label>Минимум кредитов в листе <select id="minimum"><option>20</option><option>100</option></select></label>
+<p>Цель — NPL30+ на MOB4, доля по количеству. Все кредиты в примере достигли MOB4. Условия веток заданы для демонстрации.</p>
+<div id="tree"></div>
+</section>
+<section aria-live="polite">
+<h2>Текущий отбор</h2><p id="applied"></p>
+<p id="selection"></p>
+<button id="apply">Применить условия ветки</button>
+<div class="wrap"><table>
+<thead><tr><th>Сегмент</th><th>NPL30+ на MOB4, %</th><th>Кредиты, шт.</th><th>Выдачи, ₽</th></tr></thead>
+<tbody id="summary"></tbody></table></div>
+</section>
+<section>
+<h2>Эскиз легенды графика</h2>
+<p>Метрики — в строках, сегменты — в столбцах. Цвет обозначает серию.</p>
+<div class="wrap"><table aria-label="Легенда графика">
+<thead><tr><th>Метрика</th><th>Скор 600 и выше</th><th>Скор ниже 600</th></tr></thead>
+<tbody>
+<tr><th>NPL30+ на MOB4, %</th><td><span class="dot" style="background:#157363"></span>4,5%</td><td><span class="dot" style="background:#ba5656"></span>18,0%</td></tr>
+<tr><th>Кредиты, шт.</th><td><span class="dot" style="background:#5679a1"></span>400</td><td><span class="dot" style="background:#965d89"></span>200</td></tr>
+</tbody></table></div>
+<p class="muted">Значения приведены для примера одной точки графика.</p>
+</section>
+</main>
+<script>
+const portfolio = { label:'Весь портфель', condition:'', children:[
+  {label:'Скор 600 и выше', condition:'Скор ≥ 600', total:400, bad:18, amount:8000000},
+  {label:'Скор ниже 600', condition:'Скор < 600', children:[
+    {label:'Онлайн', condition:'Канал = Онлайн', total:45, bad:15, amount:900000},
+    {label:'Другие каналы', condition:'Канал ≠ Онлайн', total:155, bad:21, amount:3100000}
+  ]}
+]};
+function totals(node) {
+  if (!node.children) return node;
+  return node.children.map(totals).reduce((sum, item) => ({
+    total:sum.total+item.total, bad:sum.bad+item.bad, amount:sum.amount+item.amount
+  }), {total:0,bad:0,amount:0});
+}
+function visibleTree(node, depth, minimum, path=[]) {
+  const conditions = node.condition ? [...path,node.condition] : path;
+  const canSplit = depth>0 && node.children?.every(child => totals(child).total>=minimum);
+  return {...totals(node), label:node.label, conditions,
+    children:canSplit ? node.children.map(child=>visibleTree(child,depth-1,minimum,conditions)) : []};
+}
+const byId=id=>document.getElementById(id);
+const number=new Intl.NumberFormat('ru-RU');
+const percent=new Intl.NumberFormat('ru-RU',{style:'percent',minimumFractionDigits:1});
+const risk=node=>percent.format(node.bad/node.total);
+const conditions=node=>node.conditions.join(' и ') || 'Весь портфель';
+let selected=null;
+let applied=visibleTree(portfolio,2,20);
+function render() {
+  const tree=visibleTree(portfolio,+byId('depth').value,+byId('minimum').value);
+  function branch(item) {
+    const li=document.createElement('li');
+    const button=document.createElement('button');
+    button.className='node';
+    button.textContent=item.label+' · '+risk(item)+' · '+number.format(item.total)+' кредитов';
+    button.setAttribute('aria-pressed',String(selected!==null && conditions(selected)===conditions(item)));
+    button.onclick=()=>{selected=item;render();};
+    li.append(button);
+    if(item.children.length) {
+      const list=document.createElement('ul');
+      list.append(...item.children.map(branch));
+      li.append(list);
+    }
+    return li;
+  }
+  const list=document.createElement('ul');list.append(branch(tree));byId('tree').replaceChildren(list);
+  byId('applied').textContent='Применённые условия: '+conditions(applied);
+  byId('selection').textContent=selected ? 'Выбранная ветка: '+conditions(selected) : 'Выбери узел дерева, чтобы увидеть условия.';
+  byId('apply').disabled=!selected;
+  const row=document.createElement('tr');
+  for(const value of [conditions(applied),risk(applied),number.format(applied.total),number.format(applied.amount)+' ₽']) {
+    const cell=document.createElement('td');cell.textContent=value;row.append(cell);
+  }
+  byId('summary').replaceChildren(row);
+}
+function setup(minimum) {
+  byId('depth').value='2';byId('minimum').value=String(minimum);
+  selected=null;applied=visibleTree(portfolio,2,minimum);render();
+}
+byId('walkLeaf').onclick=()=>{
+  setup(20);
+  selected=visibleTree(portfolio,2,20).children[1].children[0];render();
+};
+byId('walkSmall').onclick=()=>{
+  setup(100);
+  byId('selection').textContent='Ветка «Онлайн» скрыта: в ней 45 кредитов, а минимум — 100.';
+};
+byId('reset').onclick=()=>setup(20);
+for(const id of ['depth','minimum']) byId(id).onchange=()=>{selected=null;render();};
+byId('apply').onclick=()=>{if(selected){applied=selected;render();}};
+render();
+</script>
+</html>
