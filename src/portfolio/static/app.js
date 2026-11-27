@@ -1,6 +1,7 @@
 import {applyMetricPresentation, metricGroups, setMetricOptions} from "./metric-presentation.js?v=npl-groups";
 
 const viewMetricChoices = new Map();
+const applicationReturnPlans = new Map();
 let calculationFinished = Promise.resolve();
 let finishCalculation;
 const viewPeriods = new Map();
@@ -425,10 +426,21 @@ function filterSummary(condition) {
 function decisionField() {
   return catalog.tables.applications.fields.decision.name;
 }
+function isApplicationPlan() {
+  return plan.metrics.length > 0 && plan.metrics.every(id => catalog.metrics[id]?.family === "application");
+}
+function currentChartKey() {
+  const view = isApplicationPlan() && applicationReturnPlans.has(session.id) ? "applications" : plan.view;
+  return "portfolio_chart:" + session.id + ":" + view;
+}
 function renderApplicationScope() {
   const scope = $("applicationScope");
   if (!plan) return;
-  scope.hidden = !plan.metrics.length || !plan.metrics.every(id => catalog.metrics[id]?.family === "application");
+  scope.hidden = !isApplicationPlan();
+  if (scope.hidden) applicationReturnPlans.delete(session.id);
+  const toggle = $("applicationView");
+  toggle.textContent = scope.hidden ? "Анализ заявок" : "Закрыть анализ заявок";
+  toggle.setAttribute("aria-expanded", String(!scope.hidden));
   const output = $("applicationRows");
   const context = researchContext();
   if (output.dataset.context !== context) {
@@ -451,6 +463,19 @@ function renderApplicationScope() {
 }
 $("applicationView").onclick = () => {
   if (!plan) return;
+  if (isApplicationPlan()) {
+    const field = decisionField();
+    plan = applicationReturnPlans.get(session.id) || {
+      ...plan, ...catalog.presets.overview,
+      filters: plan.filters.filter(filter => filter.field !== field),
+      groups: plan.groups.filter(group => group.field !== field),
+      statistics: [], rank_metric: null,
+    };
+    renderPlan();
+    submitAnalysis(structuredClone(plan));
+    return;
+  }
+  applicationReturnPlans.set(session.id, structuredClone(plan));
   plan = {...plan, view: "vintage", metrics: ["application_count", "approval_rate"],
           statistics: [], rank_metric: null, mature_only: false};
   renderPlan();
@@ -486,6 +511,7 @@ $("showApplicationSample").onclick = async () => {
   output.replaceChildren(node("p", "Загружаем заявки…"));
   try {
     await calculationFinished;
+    if (output.hidden || !isApplicationPlan()) return;
     const context = researchContext();
     const fields = catalog.tables.applications.fields;
     const response = await api("/api/analysis-tools/run", {
@@ -575,7 +601,7 @@ function renderPlan() {
   suggestMonitorName();
 }
 function rememberViewMetrics() {
-  if (!session || !plan) return;
+  if (!session || !plan || (applicationReturnPlans.has(session.id) && isApplicationPlan())) return;
   viewMetricChoices.set(session.id+':'+plan.view,[...plan.metrics]);
   try {localStorage.setItem('portfolio_metrics:'+session.id+':'+plan.view, JSON.stringify(plan.metrics));} catch {}
 }
@@ -589,7 +615,7 @@ function accept(result, toolResult = null) {
     session.revision = result.session_revision;
   if (Array.isArray(result.chart_metrics)) {
     chartMetrics = [...result.chart_metrics];
-    chartMetricsKey = "portfolio_chart:"+session.id+":"+plan.view;
+    chartMetricsKey = currentChartKey();
     try {localStorage.setItem(chartMetricsKey,JSON.stringify({metrics:chartMetrics,updatedAt:Date.now()}));} catch {}
   }
   renderPlan();
@@ -628,7 +654,7 @@ function accept(result, toolResult = null) {
   if (result.message)
     message("assistant", result.message, result.kind === "error");
 }
-async function calculate() {
+function calculate() {
   if (!session || !status.data.coverage) return;
   const desired = structuredClone(plan);
   desired.metrics = [...$("metrics").querySelectorAll("input:checked")].map(
@@ -641,6 +667,11 @@ async function calculate() {
   desired.top_n = $("topN").value ? Number($("topN").value) : null;
   desired.contribution = $("contribution").checked;
   desired.mature_only = $("matureOnly").checked;
+  return submitAnalysis(desired);
+}
+
+async function submitAnalysis(desired) {
+  if (!session || !status.data.coverage) return;
   // Keep the visible controls authoritative while a previous request is running.
   plan = desired;
   if (calculating) {
@@ -763,7 +794,7 @@ function renderAnalysis() {
         ? "Расчёт по очищенной базе: часть основных данных исключена или неизвестна. Улучшение риска не подтверждено."
         : w)),
   );
-  const savedChartKey = "portfolio_chart:" + session.id + ":" + plan.view;
+  const savedChartKey = currentChartKey();
   if (chartMetricsKey !== savedChartKey || chartMetrics === null) {
     chartMetricsKey = savedChartKey;
     chartMetrics = null;

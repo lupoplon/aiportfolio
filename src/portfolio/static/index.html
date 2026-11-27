@@ -114,7 +114,7 @@
             >
           </div>
           <div class="application-controls">
-            <button id="applicationView" type="button">Анализ заявок</button>
+            <button id="applicationView" type="button" aria-controls="applicationScope" aria-expanded="false">Анализ заявок</button>
             <div id="applicationScope" hidden>
               <label>Решение по заявке<select id="applicationDecision"></select></label>
               <label class="check"><input id="groupByDecision" type="checkbox"> Разбить по решению</label>
@@ -468,6 +468,6 @@
         ></section>
       </div>
     </dialog>
-    <script type="module" src="/static/app.js?v=group-presets"></script>
+    <script type="module" src="/static/app.js?v=application-view-close"></script>
   </body>
 </html>

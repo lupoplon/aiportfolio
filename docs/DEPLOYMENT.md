@@ -7,12 +7,43 @@
 `docs/data-model/credit-portfolio.md`, который читает чат. Спецификации,
 сценарии, тесты, локальные данные и секреты в релиз не копируются.
 
-## Один раз на сервере
+## 1. На своём компьютере — первый push в aiportfolio
 
-Из готового checkout репозитория установите системные зависимости и заведите
-учётную запись сервиса `portfolio`. Для приватного репозитория используйте ваш
-существующий способ доступа сервера к GitHub. Команды обновления ниже выполняются
-под `portfolio`, поэтому checkout должен быть доступен этой учётной записи.
+В командах ниже замените `ВАШ_ЛОГИН` на владельца репозитория на GitHub.
+Первый push рассчитан на пустой репозиторий. Для SSH на вашем компьютере
+нужен ключ с доступом к нему.
+
+~~~sh
+cd /home/sergey/p/aiportfeller/v0.16
+git status --short
+git add -u
+git add -- deploy/ docs/DEPLOYMENT.md \
+  src/portfolio/server_snapshots.py tests/test_server_snapshots.py
+git diff --cached --stat
+git commit -m "Prepare aiportfolio demo for deployment"
+~~~
+
+`git add -u` включает изменения во всех отслеживаемых файлах. Просмотрите
+список перед коммитом. Если изменения уже закоммичены, перейдите к настройке
+адреса. `.env`, рабочая база и локальная синтетика исключены из Git.
+
+~~~sh
+GITHUB_OWNER='ВАШ_ЛОГИН'
+git remote add aiportfolio "git@github.com:$GITHUB_OWNER/aiportfolio.git"
+git remote get-url --push aiportfolio
+~~~
+
+В выводе должен быть адрес `git@github.com:ВАШ_ЛОГИН/aiportfolio.git`. Если remote уже
+создан, выполните только `git remote get-url --push aiportfolio`. После проверки отправьте ветку `main`:
+
+~~~sh
+git push -u aiportfolio main
+~~~
+
+## 2. На сервере — первый запуск
+
+Установите зависимости и создайте Linux-пользователя `portfolio`.
+Если он уже существует, пропустите `adduser`.
 
 ~~~sh
 sudo apt install git curl python3-venv nginx apache2-utils
@@ -21,6 +52,39 @@ sudo install -d -o portfolio -g portfolio /srv/portfolio /srv/portfolio/snapshot
 sudo install -d -m 0700 -o portfolio -g portfolio /srv/portfolio/runtime
 sudo -u portfolio touch /srv/portfolio/.env
 sudo chmod 600 /srv/portfolio/.env
+~~~
+
+Дайте пользователю `portfolio` доступ на чтение приватного репозитория.
+Если у него ещё нет подходящего SSH-ключа, создайте отдельный:
+
+~~~sh
+sudo -u portfolio -H sh -c 'install -d -m 700 "$HOME/.ssh" &&
+  ssh-keygen -t ed25519 -f "$HOME/.ssh/aiportfolio_deploy" -N "" &&
+  cat "$HOME/.ssh/aiportfolio_deploy.pub"'
+~~~
+
+Добавьте выведенный публичный ключ в GitHub в настройках репозитория
+**aiportfolio → Settings → Deploy keys** с доступом на чтение. Затем из
+своего терминала на сервере, подставив владельца репозитория, выполните:
+
+~~~sh
+GITHUB_OWNER='ВАШ_ЛОГИН'
+sudo -u portfolio -H bash -c 'git clone \
+  -c core.sshCommand="ssh -i $HOME/.ssh/aiportfolio_deploy -o IdentitiesOnly=yes" \
+  "$1" /srv/portfolio/aiportfolio' bash "git@github.com:$GITHUB_OWNER/aiportfolio.git"
+~~~
+
+Если у `portfolio` уже настроен ключ с доступом к GitHub, используйте:
+
+~~~sh
+GITHUB_OWNER='ВАШ_ЛОГИН'
+sudo -u portfolio -H git clone "git@github.com:$GITHUB_OWNER/aiportfolio.git" /srv/portfolio/aiportfolio
+~~~
+
+На сервере в том же терминале:
+
+~~~sh
+cd /srv/portfolio/aiportfolio
 sudoedit /srv/portfolio/.env
 sudo install -m 0644 deploy/portfolio.service /etc/systemd/system/portfolio.service
 sudo systemctl daemon-reload
@@ -40,14 +104,29 @@ sudo systemctl enable portfolio.service
 portfolio ALL=(root) NOPASSWD: /usr/bin/systemctl restart portfolio.service
 ~~~
 
-## Каждый релиз
-
-Под `portfolio`, в checkout на сервере:
+После настройки `sudoers` запустите первый релиз на сервере:
 
 ~~~sh
-git pull --ff-only
-./deploy/release.sh
+sudo -u portfolio -H /srv/portfolio/aiportfolio/deploy/release.sh
 ~~~
+
+## 3. Последующие обновления
+
+На своём компьютере после коммита:
+
+~~~sh
+git push aiportfolio main
+~~~
+
+На сервере вставьте эту команду целиком:
+
+~~~sh
+sudo -u portfolio -H bash -c 'cd /srv/portfolio/aiportfolio && git pull --ff-only && ./deploy/release.sh'
+~~~
+
+Команда выполнит и Git, и релиз от имени Linux-пользователя `portfolio`.
+Если `git pull` завершится ошибкой, скрипт релиза не запустится. `aiportfolio` —
+имя репозитория и каталога.
 
 Скрипт берёт файлы из текущего коммита, создаёт отдельное окружение,
 переключает текущий релиз и проверяет HTTP-ответ локального приложения.
@@ -55,9 +134,9 @@ git pull --ff-only
 База при откате кода остаётся общей. Для диагностики выполните
 `sudo journalctl -u portfolio.service -n 100`.
 
-## Публичный адрес и пароль
+## 4. Публичный адрес и пароль
 
-В примере nginx вручает браузеру запрос логина и пароля и защищает все пути,
+Nginx запрашивает логин и пароль через браузер и защищает все пути,
 включая API, файлы и документацию API. Авторизованные посетители работают
 в одной общей демосреде. Создайте отдельный пароль для показа; чтобы сменить
 его, повторите `htpasswd` без `-c`. Здесь `www-data` — группа рабочего
@@ -73,6 +152,8 @@ sudo chmod 640 /etc/nginx/portfolio.htpasswd
 Порт 5000 слушает только `127.0.0.1`. Если используете домен,
 направьте его запись A на свой IPv4. Если домена нет, в `DEMO_HOST` укажите
 сам публичный IPv4, например `203.0.113.10` замените своим адресом.
+
+Команды nginx выполняйте из `/srv/portfolio/aiportfolio` в административной сессии.
 
 Установите Certbot по [его инструкции для вашего дистрибутива](https://certbot.eff.org/instructions).
 Для сертификата на IPv4 с webroot нужен Certbot 5.4 или новее.
@@ -126,7 +207,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://$DEMO_HOST/api/status"
 curl -s -o /dev/null -w '%{http_code}\n' -u demo "https://$DEMO_HOST/api/status"
 ~~~
 
-## Синтетика и сценарии
+## 5. Синтетика и сценарии
 
 Поместите существующие папки `2026-06-30`, `2026-07-31`, `2026-08-31` и
 `2026-09-30` в `/srv/portfolio/snapshots` или сгенерируйте их там после

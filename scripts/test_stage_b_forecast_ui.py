@@ -54,6 +54,22 @@ async def verify(base):
                 await asyncio.sleep(.25)
         else:
             raise RuntimeError("Fixture server did not start")
+        await open_chart(page, base, ["active_loan_count", "dpd30_balance_rate"],
+                         [{"field": "channel", "kind": "category"}], view="calendar")
+        sid = await page.evaluate('localStorage.getItem("portfolio_session")')
+        original = (await (await page.request.get(base + "/api/sessions/" + sid)).json())["plan"]
+        async with page.expect_response(lambda response: response.url.endswith("/api/analyze")):
+            await page.get_by_role("button", name="Анализ заявок", exact=True).click()
+        await expect(page.locator("#applicationScope")).to_be_visible()
+        async with page.expect_response(lambda response: response.url.endswith("/api/analyze")):
+            await page.locator("#applicationDecision").select_option("0")
+        async with page.expect_response(lambda response: response.url.endswith("/api/analyze")) as reply:
+            await page.get_by_role("button", name="Закрыть анализ заявок").click(timeout=3000)
+        restored = await (await reply.value).json()
+        assert restored["plan"] == original
+        await expect(page.locator("#applicationScope")).to_be_hidden()
+        await expect(page.locator("#calendarButton")).to_have_class("active")
+        await expect(page.locator("#chart svg")).to_be_visible()
         await open_chart(page, base, ["npl30_4mob_account_rate", "npl30_4mob_account_forecast"], [])
         await page.get_by_role("button", name="Свои группы…").click()
         await page.locator("#groupField").select_option("score")
