@@ -28,6 +28,18 @@ async function run(fn) {
 }
 async function refresh() {
  const data=await api('/api/preparation');
+ const demoDates=data.demo_dates||[];
+ const demoChoice=$('demoDate');
+ const previousDate=demoChoice.value;
+ demoChoice.replaceChildren(...demoDates.map(date=>{
+  const option=el('option',date.split('-').reverse().join('.'));
+  option.value=date;
+  return option;
+ }));
+ if(demoDates.includes(previousDate))demoChoice.value=previousDate;
+ $('serverDemo').hidden=!demoDates.length;
+ demoChoice.disabled=busy;
+ $('loadDemo').disabled=busy||!demoDates.length;
  if(!data.batches.some(b=>b.id===selected))selected=data.batches[0]?.id||null;
  $('batches').replaceChildren(...data.batches.map(b=>{const o=el('option',b.name);o.value=b.id;return o;}));
  if(!selected)$('batches').append(el('option','Нет наборов'));
@@ -113,6 +125,12 @@ async function refresh() {
  }
  await renderColumns(batch);
 }
+$('loadDemo').onclick=()=>run(async()=>{
+ const date=$('demoDate').value;
+ const batch=await api('/api/preparation/demo/'+encodeURIComponent(date),{method:'POST'});
+ selected=batch.id;
+ $('status').textContent='Набор «'+batch.name+'» загружен с сервера. Соберите витрину.';
+});
 $('newBatch').onsubmit=e=>{
  e.preventDefault();
  run(async()=>{

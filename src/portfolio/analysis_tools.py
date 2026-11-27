@@ -31,6 +31,8 @@ class GroupTableRequest(ScopedRequest):
 class AttributeCardsRequest(ScopedRequest):
     kind: Literal["attribute_cards"]
     features: list[Group] = Field(min_length=1, max_length=200)
+    offset: int = Field(default=0, ge=0)
+    page_size: int = Field(default=100, ge=1, le=100)
 
 
 class PairRankRequest(ScopedRequest):

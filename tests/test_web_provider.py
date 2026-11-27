@@ -1429,3 +1429,37 @@ def test_partner_approval_and_new_repeat_followup_apply_named_changes(app, cloud
         assert follow["plan"]["period_from"] == first["plan"]["period_from"]
         assert follow["plan"]["period_to"] == first["plan"]["period_to"]
         assert follow["analysis"]["snapshot_id"] == edited["analysis"]["snapshot_id"]
+
+
+def test_monthly_approval_report_anchors_quarter_to_snapshot(app, cloud, monkeypatch):
+    monkeypatch.setattr(app, "provider", cloud.provider)
+    def slot(payload, schema, stage, **kwargs):
+        responses = {
+            "route": {"operation": "analysis"},
+            "select_slots": slot_decisions("view", "metrics", "filters", "window"),
+            "slot_view": {"view": "calendar"},
+            "slot_metric_operation": {"metric_operation": "replace"},
+            "slot_metrics": {"metric_operation": "replace",
+                             "metric_names": ["Доля одобренных заявок", "Количество заявок"]},
+            "decide_filters": {"action": "keep"},
+            "slot_window": {"window": {"type": "window", "period_from": "2024-04-01",
+                                       "period_to": "2024-06-30"}},
+        }
+        response = responses[stage]
+        if "operation_summary" in schema.model_fields:
+            response = {"operation_summary": "", **response}
+        return schema.model_validate(response)
+
+    monkeypatch.setattr(cloud.provider, "_call", slot)
+    with TestClient(create_app(app)) as client:
+        sid = client.post("/api/sessions").json()["id"]
+        response = client.post("/api/chat", json={"session_id": sid, "message":
+            "Покажи долю одобрений и число заявок за II квартал, только партнёрский канал, по месяцам"})
+        response.raise_for_status()
+    result = response.json()
+    assert result["kind"] == "analysis", result
+    plan = result["plan"]
+    assert plan["view"] == "vintage"
+    assert plan["metrics"] == ["approval_rate", "application_count"]
+    assert [plan["period_from"], plan["period_to"]] == ["2026-04-01", "2026-06-30"]
+    assert plan["filters"] == [{"field": "channel", "op": "eq", "value": "partner"}]

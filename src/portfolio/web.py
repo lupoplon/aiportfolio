@@ -44,7 +44,7 @@ class ActionInput(BaseModel):
     revision: int | None = None
 
 
-def create_app(service):
+def create_app(service, *, demo_root: Path | None = None):
     @asynccontextmanager
     async def lifespan(_app):
         async def retention_worker():
@@ -120,8 +120,33 @@ def create_app(service):
     @app.get("/api/preparation")
     def preparation_status():
         from .preparation import SOURCES
+        from .server_snapshots import available
 
-        return {"sources": SOURCES, "batches": service.preparation.batches()}
+        return {
+            "sources": SOURCES,
+            "batches": service.preparation.batches(),
+            "demo_dates": available(demo_root),
+        }
+
+    @app.post("/api/preparation/demo/{as_of}")
+    def preparation_demo(as_of: str):
+        from .server_snapshots import snapshot_files
+
+        files = snapshot_files(demo_root, as_of)
+        if files is None:
+            raise HTTPException(404, "Снимок отсутствует на сервере")
+        limit = service.repo.catalog.data["limits"]["max_upload_bytes"]
+        sources = {}
+        for kind, path in files.items():
+            try:
+                with path.open("rb") as source:
+                    content = source.read(limit + 1)
+            except OSError as exc:
+                raise HTTPException(409, "Не удалось прочитать снимок на сервере") from exc
+            if len(content) > limit:
+                raise HTTPException(413, "Слишком большой файл в серверном снимке")
+            sources[kind] = content
+        return service.preparation.stage_batch("Демо · " + ".".join(as_of.split("-")[::-1]), sources)
 
     @app.post("/api/preparation/batches")
     def preparation_batch(payload: PreparationBatchInput):

@@ -6,7 +6,7 @@
 
 | Задача | Документ |
 | --- | --- |
-| Запустить приложение и примеры | [README](../README.md) |
+| Запустить приложение и примеры | [README](../README.md), [демонстрационный сервер](DEPLOYMENT.md) |
 | Понять цель и границы | [MVP](MVP.md), [сценарии](ANALYST_SCENARIOS_10.md) |
 | Узнать, что работает и что реализовать дальше | [Готовность и этапы](design/IMPLEMENTATION_STAGES.md) |
 | Загрузить текущий формат | [CSV](UPLOAD_FORMAT.md), [синтетика](SYNTHETIC_WALKTHROUGH.md) |

@@ -169,16 +169,12 @@ function renderGroupChoices() {
           );
           return;
         }
-        const defaults = catalog.default_buckets[field];
-        if (numericField(field) && !defaults) {
+        const preset = numericField(field) && numericBuckets(field, 10);
+        if (numericField(field) && !preset) {
           openGroup(field);
           return;
         }
-        plan.groups.push(
-          defaults
-            ? { field, kind: "bucket", ...defaults }
-            : { field, kind: "category" },
-        );
+        plan.groups.push(preset ? {field, kind: "bucket", ...preset} : {field, kind: "category"});
       }
       renderPlan();
       calculate();
@@ -323,6 +319,22 @@ function syncGroupInputs() {
   $("bucketInputs").hidden = $("groupKind").value !== "bucket";
   $("bandInputs").hidden = $("groupKind").value !== "bands";
 }
+function numericBuckets(field, count) {
+  const {minimum, maximum, type} = controls?.fields[field] || {};
+  if (!Number.isFinite(minimum) || !Number.isFinite(maximum)) return null;
+  const span = maximum - minimum;
+  const raw = span ? span / count : Math.abs(minimum) / count || 1;
+  const quantum = Math.max(10 ** (Math.floor(Math.log10(raw)) - 1),
+    type === "INTEGER" ? 1 : type === "MONEY" ? 0.01 : Number.MIN_VALUE);
+  const width = Number(((Math.floor(raw / quantum + 1e-10) + 1) * quantum).toPrecision(12));
+  return Number.isFinite(width) && width > 0 ? {width, origin: minimum} : null;
+}
+function applyBucketPreset(field, count) {
+  const preset = count && numericBuckets(field, Number(count));
+  if (!preset) return;
+  $("bucketWidth").value = preset.width;
+  $("bucketOrigin").value = preset.origin;
+}
 function configureGroupField(field) {
   const existing = plan?.groups.find((g) => g.field === field);
   const kinds = numericField(field)
@@ -347,8 +359,11 @@ function configureGroupField(field) {
   $("groupKind").closest("label").hidden = kinds.length === 1;
   $("groupKind").value = existing?.kind || kinds[0][0];
   const defaults = catalog.default_buckets[field];
-  $("bucketWidth").value = existing?.width || defaults?.width || 100;
-  $("bucketOrigin").value = existing?.origin ?? defaults?.origin ?? 0;
+  const preset = numericField(field) && numericBuckets(field, 10);
+  for (const option of $("bucketPreset").options) option.disabled = !!option.value && !preset;
+  $("bucketPreset").value = preset && existing?.kind !== "bucket" ? "10" : "";
+  $("bucketWidth").value = existing?.width ?? preset?.width ?? defaults?.width ?? "";
+  $("bucketOrigin").value = existing?.origin ?? preset?.origin ?? defaults?.origin ?? 0;
   $("bandRows").replaceChildren();
   if (existing?.kind === "bands") existing.bands.forEach((b) => addBand(b));
   else for (let i = 0; i < 3; i++) addBand();
@@ -1269,7 +1284,9 @@ function renderChart() {
         hit.setAttribute("width", width);
         hit.setAttribute("height", 227);
         hit.setAttribute("fill", "transparent");
-        hit.dataset.chartTooltip = source.rows
+        const period = (plan.view === "calendar" ? "Срез · " : "Винтаж · ") + monthLabel(date);
+        hit.dataset.chartPeriod = date;
+        hit.dataset.chartTooltip = period + "\n\n" + source.rows
           .filter((r) => r.period === date)
           .map((row) => {
             const heading = plan.groups.length ? segmentLabel(row) + "\n" : "";
@@ -2090,6 +2107,15 @@ $("filterMode").onchange = () => {
 $("addGroup").onclick = () => openGroup();
 $("cancelGroup").onclick = () => $("groupDialog").close();
 $("groupKind").onchange = syncGroupInputs;
+$("bucketPreset").onchange = () => applyBucketPreset($("groupField").value, $("bucketPreset").value);
+for (const id of ["bucketWidth", "bucketOrigin"]) {
+  $(id).oninput = () => { $("bucketPreset").value = ""; };
+}
+function nextMonthStart(month) {
+  const [year, number] = month.split("-").map(Number);
+  return Number(number === 12 ? year + 1 : year).toString().padStart(4, "0") +
+    "-" + String(number === 12 ? 1 : number + 1).padStart(2, "0") + "-01";
+}
 $("groupField").onchange = () => configureGroupField($("groupField").value);
 function addBand(band = null) {
   const row = node("div", undefined, "band-row");
@@ -2106,6 +2132,23 @@ function addBand(band = null) {
       }
       input.value = saved[index] ?? "";
       row.append(input);
+      if (index && $("groupField").value === catalog.tables.loans.fields.origination_date.name) {
+        const months = [...new Set((controls.fields[$("groupField").value]?.values || [])
+          .map(date => date.slice(0, 7)))];
+        if (!months.length) return;
+        const picker = node("select");
+        picker.setAttribute("aria-label", index === 1 ? "С месяца выдачи" : "По месяц выдачи включительно");
+        picker.add(new Option(index === 1 ? "С месяца" : "По месяц включительно", ""));
+        const boundary = month => index === 1 ? month + "-01" : nextMonthStart(month);
+        for (const month of months) picker.add(new Option(monthLabel(month), month));
+        const syncMonth = () => { picker.value = months.find(month => boundary(month) === input.value) || ""; };
+        picker.onchange = () => { input.value = picker.value ? boundary(picker.value) : ""; };
+        input.oninput = syncMonth;
+        syncMonth();
+        const wrapper = node("div", undefined, "band-date-bound");
+        input.replaceWith(wrapper);
+        wrapper.append(input, picker);
+      }
     },
   );
   const b = node("button", "×");
@@ -2123,16 +2166,20 @@ $("groupForm").onsubmit = (e) => {
   if (kind === "bucket") {
     group.width = Number($("bucketWidth").value);
     group.origin = Number($("bucketOrigin").value);
+    if (!Number.isFinite(group.width) || group.width <= 0) {
+      notify("Введите положительный шаг интервала.");
+      return;
+    }
   }
   if (kind === "bands")
     group.bands = [...$("bandRows").children]
       .filter((row) =>
-        [...row.querySelectorAll("input, select")].some((input) =>
+        [...row.querySelectorAll("input")].some((input) =>
           input.value.trim(),
         ),
       )
       .map((row) => {
-        const inputs = row.querySelectorAll("input, select");
+        const inputs = row.querySelectorAll("input");
         return {
           label: inputs[0].value,
           lower: typed(field, inputs[1].value),
@@ -3073,7 +3120,13 @@ function runResearchTool(form, metric, groupSets) {
   return trackResearch(result, button, async (basePlan, snapshot, context) => {
     const requestPlan = {...basePlan, snapshot_id: snapshot, metrics: [metric], statistics: [], rank_metric: null};
     const isAttributes = form.id === "attributesForm";
-    const groups = groupSets.flat().map(field => researchGroup(basePlan, field));
+    const groups = groupSets.flat().map(field => {
+      if (!isAttributes || !numericField(field) || basePlan.groups.some(group => group.field === field)) {
+        return researchGroup(basePlan, field);
+      }
+      const preset = numericBuckets(field, 10);
+      return preset ? {field, kind: "bucket", ...preset} : researchGroup(basePlan, field);
+    });
     const response = await api("/api/analysis-tools/run", {
       method: "POST",
       body: JSON.stringify({
@@ -3089,10 +3142,41 @@ function runResearchTool(form, metric, groupSets) {
       const section = node("section", undefined, "research-card");
       const iv = data.information_value;
       section.append(node("h3", Number.isFinite(iv) ? heading + " · IV " + iv.toFixed(3) : heading));
-      const visual = researchVisual(data, metric, fields, context);
-      if (visual) section.append(visual);
-      if (!visual) section.append(node("p", "В текущем отборе нет доступных значений выбранной метрики."));
-      if (data.total_groups) section.append(node("small", "Показано " + data.rows.length + " из " + data.total_groups + " групп", "muted"));
+      const content = node("div");
+      section.append(content);
+      function draw(card) {
+        const visual = researchVisual(card, metric, fields, context);
+        content.replaceChildren(visual || node("p", "В текущем отборе нет доступных значений выбранной метрики."));
+        if (!isAttributes || card.total_groups <= card.page_size) return;
+        const navigation = node("div", undefined, "control-row");
+        const first = card.offset + 1;
+        const last = card.offset + card.rows.length;
+        navigation.append(node("small", `Группы ${first}–${last} из ${card.total_groups}`));
+        for (const [title, offset, disabled] of [
+          ["Назад", card.offset - card.page_size, !card.offset],
+          ["Дальше", last, last >= card.total_groups],
+        ]) {
+          const pageButton = node("button", title);
+          pageButton.type = "button";
+          pageButton.disabled = disabled;
+          pageButton.onclick = async () => {
+            for (const control of navigation.querySelectorAll("button")) control.disabled = true;
+            try {
+              const page = await api("/api/analysis-tools/run", {method: "POST", body: JSON.stringify({
+                plan: requestPlan,
+                operation: {kind: "attribute_cards", features: [groups[index]], offset, page_size: card.page_size},
+              })});
+              if (content.isConnected && researchContext() === context) draw(page.data.cards[0].data);
+            } catch (error) {
+              draw(card);
+              content.append(node("p", error.message));
+            }
+          };
+          navigation.append(pageButton);
+        }
+        content.append(navigation);
+      }
+      draw(data);
       results.push({section, iv: iv ?? -1});
     }
     return () => {

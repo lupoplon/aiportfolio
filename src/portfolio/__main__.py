@@ -27,8 +27,11 @@ def main():
     database = Path(os.getenv("PORTFOLIO_DB", "runtime/portfolio.sqlite"))
     os.environ.setdefault("PORTFOLIO_FORECAST_MODEL", str(database.parent / "forecast-models"))
     service = Application(Repository(database, catalog))
+    demo_dir = os.getenv("PORTFOLIO_DEMO_DIR")
     uvicorn.run(
-        create_app(service), host="127.0.0.1", port=int(os.getenv("PORTFOLIO_PORT", "5000"))
+        create_app(service, demo_root=Path(demo_dir).resolve() if demo_dir else None),
+        host="127.0.0.1",
+        port=int(os.getenv("PORTFOLIO_PORT", "5000")),
     )
 
 

@@ -390,7 +390,8 @@ class Engine:
             }[op](values)
         return result | {"value": value}
 
-    def run(self, plan: Plan, *, group_table: bool = False, research_details: bool = False) -> dict:
+    def run(self, plan: Plan, *, group_table: bool = False, research_details: bool = False,
+            enforce_row_limit: bool = True) -> dict:
         self.validate(plan)
         self._load()
         selected = self.selected(plan)
@@ -648,7 +649,7 @@ class Engine:
                         tuple(str(row[g.field]) for g in plan.groups),
                     )
                 )
-        if len(rows) > c.data["limits"]["max_rows"]:
+        if enforce_row_limit and len(rows) > c.data["limits"]["max_rows"]:
             raise ValueError("Слишком большой результат: сузьте период или разрез")
         changes = []
         series = defaultdict(list)

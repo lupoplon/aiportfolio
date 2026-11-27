@@ -26,7 +26,16 @@ def serve(port):
     with tempfile.TemporaryDirectory() as work:
         os.environ["EDA_MVP_ENABLED"] = "0"
         app = Application(Repository(Path(work) / "upload.sqlite", Catalog()), ScriptedPlanner())
-        uvicorn.run(create_app(app), host="127.0.0.1", port=port, log_level="error")
+        demo_root = Path(work) / "snapshots"
+        june = demo_root / "2026-06-30"
+        june.mkdir(parents=True)
+        for kind, content in unified_sources().items():
+            (june / f"{kind}.csv").write_bytes(
+                content.replace(b"2026-01-31", b"2026-06-30").replace(b"2026-01-", b"2026-06-")
+            )
+        uvicorn.run(
+            create_app(app, demo_root=demo_root), host="127.0.0.1", port=port, log_level="error"
+        )
 
 
 async def verify(base):
@@ -66,6 +75,14 @@ async def verify(base):
         await page.get_by_role("button", name="Создать набор").click()
         await expect(page.locator("#batches option:checked")).to_have_text("Мой набор")
         assert len(await batches()) == 3
+
+        await expect(page.get_by_label("Снимок на сервере")).to_have_value("2026-06-30")
+        await page.get_by_role("button", name="Загрузить в новый набор").click()
+        await expect(page.get_by_role("status")).to_contain_text("загружен с сервера")
+        await expect(page.locator("#batches option:checked")).to_have_text("Демо · 30.06.2026")
+        await page.get_by_role("button", name="Собрать витрину").click()
+        await expect(page.get_by_role("heading", name="Текущая сборка на 2026-06-30")).to_be_visible()
+        assert len(await batches()) == 4
 
         for path in ("/prepare", "/help/upload", "/configure"):
             await page.goto(base + path)

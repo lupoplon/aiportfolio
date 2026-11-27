@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Портфель · Анализ риска</title>
-    <link rel="stylesheet" href="/static/app.css?v=scenario-results" />
+    <link rel="stylesheet" href="/static/app.css?v=group-presets" />
   </head>
   <body>
     <header class="workspace-header">
@@ -371,13 +371,19 @@
           </select></label
         >
         <div id="bucketInputs" hidden>
+          <label>Бакеты по диапазону снимка
+            <select id="bucketPreset">
+              <option value="5">До 5 бакетов</option>
+              <option value="10">До 10 бакетов</option>
+              <option value="20">До 20 бакетов</option>
+              <option value="">Свой шаг и начало</option>
+            </select>
+          </label>
           <label
             >Ширина<input
               id="bucketWidth"
               type="number"
-              min="0.01"
-              step="any"
-              value="100" /></label
+              step="any" /></label
           ><label
             >Начало отсчёта<input
               id="bucketOrigin"
@@ -462,6 +468,6 @@
         ></section>
       </div>
     </dialog>
-    <script type="module" src="/static/app.js?v=scenario-results"></script>
+    <script type="module" src="/static/app.js?v=group-presets"></script>
   </body>
 </html>

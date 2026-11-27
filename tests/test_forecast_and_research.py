@@ -15,7 +15,7 @@ from portfolio.web import create_app
 from test_preparation import csv_bytes
 
 
-def portfolio(coverage, *, product="cash", count=120, vintages=None):
+def portfolio(coverage, *, product="cash", count=120, vintages=None, unique_regions=False):
     applications, loans, months = [], [], []
     for vintage in vintages or ("2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-07-01"):
         for n in range(count):
@@ -26,7 +26,7 @@ def portfolio(coverage, *, product="cash", count=120, vintages=None):
             loans.append(dict(loan_id=identifier, application_id=identifier, customer_id=identifier,
                               origination_date=vintage, original_principal_amount=10000,
                               interest_rate=.2, original_term_months=12, product=product, partner_id="P10",
-                              channel=group, region="Север" if n % 2 else "Юг",
+                              channel=group, region=str(n) if unique_regions else ("Север" if n % 2 else "Юг"),
                               score=550 if n < 30 else 700))
             bad = n < 24 or 30 <= n < 36
             for age in range(mob(vintage, coverage) + 1):
@@ -156,3 +156,23 @@ def test_forecast_reports_multiple_held_out_vintages_and_small_segments(app):
         assert row["error"] == pytest.approx(.25 - row["forecast"])
     assert all(row["status"] == "INSUFFICIENT_DATA" and row["sample"] == 30
                for row in report["rows"] if row["group"] == "partner")
+
+def test_attribute_pages_keep_all_groups_over_the_normal_result_limit(app):
+    app.repo.catalog.data["limits"]["max_rows"] = 10
+    app.upload(portfolio("2026-08-31", unique_regions=True), replace=True)
+    plan = {"view": "vintage", "metrics": [ACTUAL], "mature_only": True,
+            "period_from": "2026-01-01", "period_to": "2026-01-01"}
+    with TestClient(create_app(app)) as client:
+        group = {"field": "region"}
+        ordinary = client.post("/api/analysis-tools/run", json={
+            "plan": plan | {"groups": [group]}, "operation": {"kind": "group_table"},
+        })
+        assert ordinary.status_code == 400
+        shown = []
+        for offset in (0, 50, 100):
+            data = run(client, plan, {"kind": "attribute_cards", "features": [group],
+                                      "offset": offset, "page_size": 50})["cards"][0]["data"]
+            assert data["total_groups"] == 120
+            assert data["reference"]["value"] == .25
+            shown.extend(row["region"] for row in data["rows"])
+        assert len(shown) == len(set(shown)) == 120

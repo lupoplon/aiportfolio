@@ -30,7 +30,7 @@ def serve(port):
 
     with tempfile.TemporaryDirectory() as work:
         app = Application(Repository(Path(work) / "test.sqlite", Catalog()), ScriptedPlanner())
-        snapshot = app.upload(portfolio("2026-08-31"), replace=True)["snapshot_id"]
+        snapshot = app.upload(portfolio("2026-08-31", unique_regions=True), replace=True)["snapshot_id"]
         model = Path(work) / "model.json"
         model.write_text(json.dumps(train(app.archive.engine(snapshot), snapshot)))
         os.environ["PORTFOLIO_FORECAST_MODEL"] = str(model)
@@ -55,6 +55,31 @@ async def verify(base):
         else:
             raise RuntimeError("Fixture server did not start")
         await open_chart(page, base, ["npl30_4mob_account_rate", "npl30_4mob_account_forecast"], [])
+        await page.get_by_role("button", name="Свои группы…").click()
+        await page.locator("#groupField").select_option("score")
+        await expect(page.locator("#bucketPreset")).to_have_value("10")
+        await expect(page.locator("#bucketOrigin")).to_have_value("550")
+        step = float(await page.locator("#bucketWidth").input_value())
+        assert 15 < step < 20
+        await page.locator("#bucketPreset").select_option("5")
+        assert float(await page.locator("#bucketWidth").input_value()) > step
+        await page.locator("#groupField").select_option("origination_date")
+        await page.get_by_label("С месяца выдачи", exact=True).first.select_option("2026-01")
+        await page.get_by_label("По месяц выдачи включительно", exact=True).first.select_option("2026-02")
+        await expect(page.get_by_label("От (включая)", exact=True).first).to_have_value("2026-01-01")
+        upper = page.get_by_label("До (не включая)", exact=True).first
+        await expect(upper).to_have_value("2026-03-01")
+        await upper.fill("2026-02-15")
+        await expect(page.get_by_label("По месяц выдачи включительно", exact=True).first).to_have_value("")
+        await page.get_by_label("По месяц выдачи включительно", exact=True).first.select_option("2026-02")
+        async with page.expect_response(lambda response: response.url.endswith("/api/analyze")) as reply:
+            await page.get_by_role("button", name="Добавить разрез").click()
+        grouped = await (await reply.value).json()
+        band = grouped["plan"]["groups"][0]["bands"][0]
+        assert (band["lower"], band["upper"]) == ("2026-01-01", "2026-03-01")
+        await open_chart(page, base, ["npl30_4mob_account_rate", "npl30_4mob_account_forecast"], [])
+        await page.locator('#chart [data-chart-period="2026-01-01"]').first.hover()
+        await expect(page.get_by_role("tooltip")).to_contain_text("Винтаж · 2026 · январь")
         async def first_row_count():
             return await page.locator("#groupChoices").evaluate(
                 """el => {
@@ -95,6 +120,12 @@ async def verify(base):
         assert await page.locator("#attributesFields input:checked").count() == await choices.count()
         await page.get_by_role("button", name="Показать атрибуты").click()
         await expect(page.locator("#tool-attributes .research-attribute").first).to_be_visible()
+        regions = page.locator("#tool-attributes .research-card").filter(has=page.get_by_role("heading", name="Регион", exact=False))
+        await expect(regions).to_contain_text("Группы 1–100 из 120")
+        await regions.get_by_role("button", name="Дальше").click()
+        await expect(regions).to_contain_text("Группы 101–120 из 120")
+        await regions.get_by_role("button", name="Назад").click()
+        await expect(regions).to_contain_text("Группы 1–100 из 120")
         await tabs.get_by_role("tab", name="Пары", exact=True).click()
         await page.locator("#pairsMetric").select_option("npl30_4mob_account_rate")
         await page.locator("#pairFirst").select_option("channel")
@@ -123,6 +154,10 @@ async def verify(base):
         refresh_page = await browser.new_page()
         refresh_page.on("pageerror", lambda error: errors.append(str(error)))
         await verify_research_refresh(refresh_page, base, refresh_page.get_by_role("tablist", name="Инструменты анализа"))
+        calendar = await browser.new_page()
+        await open_chart(calendar, base, ["dpd30_balance_rate"], [], view="calendar")
+        await calendar.locator('#chart [data-chart-period="2026-01-01"]').first.hover()
+        await expect(calendar.get_by_role("tooltip")).to_contain_text("Срез · 2026 · январь")
         assert not errors, errors
         await browser.close()
 

@@ -13,7 +13,7 @@ def wilson(successes, count):
     return [max(0, center - radius), min(1, center + radius)]
 
 
-def group_result(engine, plan, *, with_reference=True, with_details=True):
+def group_result(engine, plan, *, with_reference=True, with_details=True, enforce_row_limit=True):
     if len(plan.metrics) != 1 or not 1 <= len(plan.groups) <= 2 or plan.statistics:
         raise ValueError("Выберите одну метрику и один или два признака")
     view = "calendar" if plan.view == "calendar" else "segments"
@@ -21,7 +21,8 @@ def group_result(engine, plan, *, with_reference=True, with_details=True):
         "view": view, "top_n": None, "rank_metric": None,
         "rank_date": None, "contribution": False,
     })
-    data = engine.run(grouped, group_table=True, research_details=with_details)
+    data = engine.run(grouped, group_table=True, research_details=with_details,
+                      enforce_row_limit=enforce_row_limit)
     metric = grouped.metrics[0]
     if with_reference:
         baseline = engine.run(grouped.model_copy(update={"groups": []}), group_table=True)
@@ -47,18 +48,20 @@ def group_result(engine, plan, *, with_reference=True, with_details=True):
 
 
 def attribute_cards(engine, plan, request, max_rows):
-    limit = min(100, max_rows // len(request.features))
+    limit = min(request.page_size, max_rows // len(request.features))
     if not limit:
         raise ValueError("Слишком много признаков для заданного лимита строк")
     cards = []
     reference = None
     for group in request.features:
         grouped = plan.model_copy(update={"groups": [group], "statistics": []})
-        result = group_result(engine, grouped, with_reference=not cards)
+        result = group_result(engine, grouped, with_reference=not cards, enforce_row_limit=False)
         reference = result.setdefault("reference", reference)
-        if len(result["rows"]) > limit:
-            result["total_groups"] = len(result["rows"])
-            result["rows"] = sorted(result["rows"], key=lambda row: -row["_sample"])[:limit]
+        rows = result["rows"]
+        result["total_groups"] = len(rows)
+        result["page_size"] = limit
+        result["offset"] = request.offset
+        result["rows"] = sorted(rows, key=lambda row: -row["_sample"])[request.offset:request.offset + limit]
         cards.append({"field": group.field, "data": result})
     return {"cards": cards}
 

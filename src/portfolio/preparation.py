@@ -532,33 +532,48 @@ class Preparation:
         return {"deleted": bid}
 
     def stage(self, bid, kind, content, *, format="csv", sheet=None):
+        normalized, sheet = self._normalize_source(content, format, sheet)
+        with self.repo.lock, self.repo.db:
+            self.batch(bid)
+            return self._stage(bid, kind, content, normalized, format=format, sheet=sheet)
+
+    def stage_batch(self, name, sources):
+        import uuid
+
+        with self.repo.lock, self.repo.db:
+            bid = uuid.uuid4().hex
+            self.repo.db.execute("INSERT INTO prep_batches VALUES(?,?)", (bid, name))
+            for kind, content in sources.items():
+                normalized, _ = self._normalize_source(content, "csv", None)
+                self._stage(bid, kind, content, normalized)
+            return self.batch(bid)
+
+    def _normalize_source(self, content, format, sheet):
         from .source_formats import normalize
 
-        original = content
         limit = self.repo.catalog.data["limits"]["max_upload_bytes"]
         if len(content) > limit:
             raise ValueError("Слишком большой файл")
-        content, sheet = normalize(content, format, sheet, limit=limit)
-        with self.repo.lock:
-            self.batch(bid)
-            headers, rows, _ = read_source(content, kind, self.repo.catalog, strict_headers=False)
-            identity = {"kind": kind, "sha256": hashlib.sha256(original).hexdigest()}
-            if format != "csv":
-                identity.update(format=format, sheet=sheet)
-            sid = digest(identity)
-            value = {"id": sid, "kind": kind, "columns": headers, "rows": len(rows), "format": format, "sheet": sheet}
-            self.repo.db.execute("INSERT OR IGNORE INTO prep_source_originals VALUES(?,?)", (sid, original))
-            self.repo.db.execute(
-                "INSERT OR IGNORE INTO prep_sources VALUES(?,?,?,?)",
-                (sid, kind, content, json.dumps(value)),
-            )
-            self.repo.db.execute(
-                "INSERT OR REPLACE INTO prep_slots VALUES(?,?,?)", (bid, kind, sid)
-            )
-            if kind == "applications" and self.repo.catalog.col("loan_id") in headers:
-                self.repo.db.execute("DELETE FROM prep_slots WHERE batch_id=? AND kind='loans'", (bid,))
-            self.repo.db.commit()
-            return value
+        return normalize(content, format, sheet, limit=limit)
+
+    def _stage(self, bid, kind, original, content, *, format="csv", sheet=None):
+        headers, rows, _ = read_source(content, kind, self.repo.catalog, strict_headers=False)
+        identity = {"kind": kind, "sha256": hashlib.sha256(original).hexdigest()}
+        if format != "csv":
+            identity.update(format=format, sheet=sheet)
+        sid = digest(identity)
+        value = {"id": sid, "kind": kind, "columns": headers, "rows": len(rows), "format": format, "sheet": sheet}
+        self.repo.db.execute("INSERT OR IGNORE INTO prep_source_originals VALUES(?,?)", (sid, original))
+        self.repo.db.execute(
+            "INSERT OR IGNORE INTO prep_sources VALUES(?,?,?,?)",
+            (sid, kind, content, json.dumps(value)),
+        )
+        self.repo.db.execute(
+            "INSERT OR REPLACE INTO prep_slots VALUES(?,?,?)", (bid, kind, sid)
+        )
+        if kind == "applications" and self.repo.catalog.col("loan_id") in headers:
+            self.repo.db.execute("DELETE FROM prep_slots WHERE batch_id=? AND kind='loans'", (bid,))
+        return value
 
     def remove(self, bid, kind):
         with self.repo.lock:

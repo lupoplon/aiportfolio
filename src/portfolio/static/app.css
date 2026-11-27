@@ -1313,3 +1313,14 @@ dialog::backdrop {
 @media (max-width: 850px) {
   .pairs-workspace { grid-template-columns: minmax(0, 1fr); }
 }
+
+.band-date-bound {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.band-row .band-date-bound input,
+.band-row .band-date-bound select {
+  width: 100%;
+}

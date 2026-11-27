@@ -6,6 +6,7 @@ import json
 import os
 import re
 import time
+from calendar import monthrange
 from typing import Literal
 
 from jsonschema import Draft202012Validator
@@ -298,18 +299,39 @@ def named_channel_filter(message, catalog, field_values):
     # «Метрика по partner» selects an actual channel value. A partner field
     # or segmentation clause continues to use the ordinary slot planner.
     match = re.match(r"покажи\s+(.+?)\s+по\s+([\w-]+)(?=\s+за\s|[.!?]*$)", message.strip(), re.I)
-    if not match or not exact_catalog_name(catalog["metrics"], match[1]):
+    if re.search(r"\b(?:только|по)\s+партн[её]рск\w*\s+канал\w*\b", message, re.I):
+        requested = "partner"
+    elif match and exact_catalog_name(catalog["metrics"], match[1]):
+        requested = match[2].casefold()
+    else:
         return None
     field = catalog["tables"]["loans"]["fields"].get("channel", {}).get("name")
     if field not in catalog["dimensions"]:
         return None
     values = field_values.get(field, {}).get("values", [])
-    matches = [value for value in values if isinstance(value, str) and value.casefold() == match[2].casefold()]
+    matches = [value for value in values if isinstance(value, str) and value.casefold() == requested]
     if len(matches) == 1:
         return FilterAction(type="filter", mode="set", field=field, conditions=[
             {"field": field, "op": "eq", "value": matches[0]},
         ])
     return None
+
+
+def quarter_window(message, coverage):
+    quarters = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "1": 1, "2": 2, "3": 3, "4": 4,
+                "первый": 1, "второй": 2, "третий": 3, "четвёртый": 4, "четвертый": 4}
+    match = re.search(r"\bза\s+(i{1,3}|iv|[1-4]|первый|второй|третий|четв[её]ртый)"
+                      r"\s+квартал\b(?:\s+(\d{4}))?", message, re.I)
+    if not match:
+        return None
+    years = set(re.findall(r"\b[12]\d{3}\b", message))
+    year = match[2] or (years.pop() if len(years) == 1 else coverage[:4] if not years and coverage else "")
+    if not year or not 1 <= int(year) <= 9999:
+        return None
+    start = quarters[match[1].casefold()] * 3 - 2
+    end = start + 2
+    return WindowAction(type="window", period_from=f"{year}-{start:02d}-01",
+                        period_to=f"{year}-{end:02d}-{monthrange(int(year), end)[1]:02d}")
 
 
 def metric_mentions(registry, message, with_spans=False):
@@ -1432,6 +1454,10 @@ class GigaProvider:
             and len(axes) == 1
         ):
             view = next(iter(axes))
+        monthly = re.search(r"\b(?:по месяцам|помесячно)\b", payload["message"], re.I)
+        explicit_axis = re.search(r"винтаж|когорт|отч[её]тн|срез|календарн|объедин", payload["message"], re.I)
+        if monthly and not explicit_axis and len(axes) == 1:
+            view = next(iter(axes))
         target = before["view"] if view == "keep" else view
         if target != "segments" and axes and axes != {target}:
             raise ValueError(
@@ -1641,12 +1667,13 @@ class GigaProvider:
                 kind=kind,
             )
         actions = []
-        channel_filter = None
+        channel_filter, period_window = None, None
         if kind == "analysis":
             explicit = named_group_and_metric(message, fields, catalog["metrics"])
             if explicit is not None:
                 return explicit
             channel_filter = named_channel_filter(message, catalog, payload.get("field_values", {}))
+            period_window = quarter_window(message, (payload.get("coverage") or {}).get("coverage"))
         if kind in {"analysis", "anomaly", "comparison"}:
             selection = ask(
                 SlotSelection,
@@ -1673,12 +1700,14 @@ class GigaProvider:
             }
             if channel_filter:
                 selected.add("filters")
+            if period_window:
+                selected.add("window")
             edit = PlanEdit(operation_summary=message[:200])
             changes = Changes(action_summary=message[:400])
             options = {}
             policies = {
                 "view": "Выбери только вид: calendar — отчётные месяцы, vintage — каждый месяц выдачи, "
-                "segments — общий рейтинг по объединённой выборке. keep сохраняет.",
+                "segments — общий рейтинг по объединённой выборке. «По месяцам» задаёт периодичность. Для заявок и выдач выбирай vintage, для остатков и календарной DPD — calendar. keep сохраняет.",
                 "metrics": "Заполни только операцию и список метрик. Покажи/оставь набор: replace; "
                 "добавь: add; убери: remove; keep: без изменений. Выбирай точные имена. "
                 "Учитывай единицу и базу доли как часть имени. Например, «NPL30+@4, доля по количеству» "
@@ -1693,7 +1722,7 @@ class GigaProvider:
                 "При неясной принадлежности границы задай clarification.",
                 "window": "Задай только период: последние N месяцев через last_months, иначе даты. "
                 "Для segments период ограничивает месяцы выдачи. Не вычисляй границы "
-                "последних N вручную, не подставляй дату покрытия без просьбы.",
+                "последних N вручную. Для названного квартала без года используй год снимка. Если его нет, уточни год.",
                 "contribution": "Заполни только включение или выключение вклада.",
                 "ranking": "Заполни только рейтинг. Без указанного числа не назначай top_n. "
                 "rank_metric — текущий показатель либо явно названный. Если их несколько "
@@ -1712,6 +1741,10 @@ class GigaProvider:
                         for mid in working["metrics"]
                     },
                 }
+                if slot == "window" and period_window:
+                    edit.window = period_window
+                    changes.window = True
+                    continue
                 if slot == "metrics":
                     chosen_mode = ask(
                         PlanEdit,
@@ -1817,6 +1850,8 @@ class GigaProvider:
                         key: working.get(key) for key in EDIT_FIELDS[slot] if key in working
                     }
                 }
+                if slot == "window":
+                    context["snapshot_coverage"] = (payload.get("coverage") or {}).get("coverage")
                 if slot == "metrics":
                     context["current_metrics"] = working["metrics"]
                 elif slot in {"filters", "statistics"}:

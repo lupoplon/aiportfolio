@@ -2,7 +2,7 @@
 <html lang="ru">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Загрузка данных · Портфель</title><link rel="stylesheet" href="/static/app.css?v=stable-workspace-navigation">
-<link rel="stylesheet" href="/static/prepare.css?v=upload-first-file"></head>
+<link rel="stylesheet" href="/static/prepare.css?v=server-demo"></head>
 <body><header class="workspace-header"><a class="brand" href="/">Портфель</a><nav class="workspace-nav" aria-label="Рабочая область"><a href="/">Анализ данных</a></nav></header>
 <main class="prep-main"><div class="page-title"><div><h1>Загрузка данных</h1>
 <p>Загрузите единую таблицу и истории → проверьте колонки → соберите и опубликуйте витрину.</p></div></div>
@@ -13,6 +13,10 @@
 <p id="status" role="status" aria-live="polite"></p>
 </section>
 <section class="panel"><h2>2. Загрузка частей</h2><p>Три части: заявки с выдачами и признаками, срезы портфеля и просрочки. Поддерживаются Excel (.xlsx), Parquet и CSV. В Excel с несколькими листами выберите нужный лист. Признаки и БКИ можно загрузить отдельно.</p>
+<div id="serverDemo" class="prep-controls" hidden>
+<label>Снимок на сервере<select id="demoDate"></select></label>
+<button id="loadDemo" type="button">Загрузить в новый набор</button>
+</div>
 <div id="sources" class="prep-sources"></div></section>
 <details class="panel prep-columns"><summary>3. Колонки</summary>
 <p>Проверьте типы и единицы новых признаков, включите их в анализ. Один флажок «Использовать в анализе» включает признак в фильтры, разрезы и поиск сегментов. Сам поиск при этом не запускается. Системные идентификаторы не участвуют в переборе. Известные системные роли сохраняют зарегистрированный тип.</p>
@@ -34,4 +38,4 @@
 <p>Признаки и БКИ: application_id и колонки признаков. Одна строка на анкету; при наличии as_of она должна быть не позже заявки. Имена и пропуски сохраняются. БКИ не подменяет внутренний скор.</p>
 <p>В анализ переходят зарегистрированные поля. Новые колонки сохраняются в витрине и видны выше. Для использования включите их в анализ на экране «Колонки». Расшифровки кодов показываются из общего каталога полей.</p>
 <p>Даты: YYYY-MM-DD. Суммы: рубли, максимум два знака после запятой. Пустая ячейка — пропуск. Пропущенные наблюдения не заполняются нулём или прошлым значением.</p>
-</details></main><script type="module" src="/static/prepare.js?v=publication-progress"></script></body></html>
+</details></main><script type="module" src="/static/prepare.js?v=server-demo"></script></body></html>

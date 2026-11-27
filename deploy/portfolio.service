@@ -1,0 +1,21 @@
+[Unit]
+Description=Portfolio demo
+After=network.target
+ConditionPathExists=/srv/portfolio/current/.venv/bin/python
+
+[Service]
+Type=exec
+User=portfolio
+Group=portfolio
+WorkingDirectory=/srv/portfolio/current
+Environment=PORTFOLIO_DB=/srv/portfolio/runtime/portfolio.sqlite
+Environment=PORTFOLIO_PORT=5000
+Environment=PORTFOLIO_DEMO_DIR=/srv/portfolio/snapshots
+ExecStart=/srv/portfolio/current/.venv/bin/python -m portfolio
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

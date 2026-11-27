@@ -5,3 +5,5 @@
 .prep-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
 .prep-columns summary { cursor: pointer; font-weight: 600; }
 .prep-columns .prep-table { height: 33vh; max-height: none; min-height: 8rem; resize: vertical; overflow: auto; }
+
+#serverDemo[hidden] { display: none; }
